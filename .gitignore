@@ -1,0 +1,62 @@
+# Dependencies
+node_modules/
+
+# Build and bundler output
+dist/
+build/
+.vite/
+.cache/
+
+# Test output and coverage
+coverage/
+playwright-report/
+test-results/
+.nyc_output/
+
+# Local environment and secrets
+.env
+.env.*
+!.env.example
+
+# Logs and runtime files
+*.log
+logs/
+*.pid
+*.seed
+
+# Temporary files
+tmp/
+temp/
+.tmp/
+*.tmp
+*.temp
+
+# IDE and editor metadata
+.vscode/*
+!.vscode/extensions.json
+!.vscode/settings.json
+.idea/
+*.swp
+*.swo
+
+# Operating system metadata
+.DS_Store
+Thumbs.db
+Desktop.ini
+
+# Generated reports and local tooling state
+.eslintcache
+.prettiercache
+*.tsbuildinfo
+*.local
+
+# Local planning and agent instruction documents
+docs/
+agent.md
+AGENTS.md
+**/agent.md
+**/AGENTS.md
+
+# Docker and deployment runtime state
+.docker/
+docker-compose.override.yml
