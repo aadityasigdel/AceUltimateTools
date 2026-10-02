@@ -8,21 +8,6 @@ interface FileDropzoneProps {
   title?: string;
 }
 
-export function isAcceptedFile(file: File, accept: string): boolean {
-  const acceptedExtensions = accept
-    .split(',')
-    .map((value) => value.trim().toLowerCase())
-    .filter((value) => value.startsWith('.'));
-  const acceptedMimeTypes = accept
-    .split(',')
-    .map((value) => value.trim().toLowerCase())
-    .filter((value) => value.includes('/'));
-  return (
-    acceptedExtensions.some((extension) => file.name.toLowerCase().endsWith(extension)) ||
-    acceptedMimeTypes.includes((file.type ?? '').toLowerCase())
-  );
-}
-
 export default function FileDropzone({
   accept,
   description = 'Files are processed locally in your browser.',
@@ -34,8 +19,7 @@ export default function FileDropzone({
   const [isDragging, setIsDragging] = useState(false);
 
   const forwardFiles = (files: FileList | null) => {
-    if (files && files.length > 0)
-      onFiles(Array.from(files).filter((file) => isAcceptedFile(file, accept)));
+    if (files && files.length > 0) onFiles(Array.from(files));
   };
 
   const handleInput = (event: ChangeEvent<HTMLInputElement>) => {
