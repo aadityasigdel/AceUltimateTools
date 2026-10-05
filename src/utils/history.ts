@@ -12,47 +12,75 @@ export interface HistoryEntry {
 const STORAGE_KEY = 'ultimate-web-tools:history';
 const MAX_ENTRIES = 50;
 
-function canUseStorage(): boolean {
-  return typeof window !== 'undefined' && Boolean(window.localStorage);
+export interface HistoryReadResult {
+  entries: HistoryEntry[];
+  error: string | null;
 }
 
-export function readHistory(): HistoryEntry[] {
-  if (!canUseStorage()) return [];
+export interface HistoryWriteResult {
+  entry: HistoryEntry;
+  error: string | null;
+}
+
+export function readHistoryState(): HistoryReadResult {
+  if (typeof window === 'undefined') return { entries: [], error: null };
   try {
     const raw = window.localStorage.getItem(STORAGE_KEY);
-    if (!raw) return [];
+    if (!raw) return { entries: [], error: null };
     const parsed: unknown = JSON.parse(raw);
-    if (!Array.isArray(parsed)) return [];
-    return parsed.filter((entry): entry is HistoryEntry => {
+    if (!Array.isArray(parsed)) {
+      return {
+        entries: [],
+        error: 'Saved history could not be read. Clear it to start a new history.',
+      };
+    }
+    const entries = parsed.filter((entry): entry is HistoryEntry => {
       if (!entry || typeof entry !== 'object') return false;
       const value = entry as Partial<HistoryEntry>;
       return (
         typeof value.id === 'string' &&
         typeof value.toolId === 'string' &&
         typeof value.label === 'string' &&
-        typeof value.createdAt === 'string'
+        typeof value.createdAt === 'string' &&
+        (value.type === 'tool-used' || value.type === 'conversion' || value.type === 'image-export')
       );
     });
+    return { entries, error: null };
   } catch {
-    return [];
+    return { entries: [], error: 'History could not be read on this device.' };
   }
 }
 
-export function recordHistory(entry: Omit<HistoryEntry, 'id' | 'createdAt'>): HistoryEntry {
+export function readHistory(): HistoryEntry[] {
+  return readHistoryState().entries;
+}
+
+export function recordHistory(entry: Omit<HistoryEntry, 'id' | 'createdAt'>): HistoryWriteResult {
   const next: HistoryEntry = {
     ...entry,
     id: `${Date.now()}-${Math.random().toString(36).slice(2)}`,
     createdAt: new Date().toISOString(),
   };
-  if (canUseStorage()) {
-    const entries = [next, ...readHistory()].slice(0, MAX_ENTRIES);
+  if (typeof window === 'undefined') return { entry: next, error: null };
+  const history = readHistoryState();
+  if (history.error) return { entry: next, error: history.error };
+  try {
+    const entries = [next, ...history.entries].slice(0, MAX_ENTRIES);
     window.localStorage.setItem(STORAGE_KEY, JSON.stringify(entries));
+    return { entry: next, error: null };
+  } catch {
+    return { entry: next, error: 'History could not be saved on this device.' };
   }
-  return next;
 }
 
-export function clearHistory(): void {
-  if (canUseStorage()) window.localStorage.removeItem(STORAGE_KEY);
+export function clearHistory(): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    window.localStorage.removeItem(STORAGE_KEY);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 export function historyStorageKey(): string {
