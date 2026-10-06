@@ -3,6 +3,7 @@ import {
   clearHistory,
   historyStorageKey,
   readHistory,
+  readHistoryState,
   recordHistory,
 } from '../../src/utils/history';
 
@@ -45,8 +46,45 @@ describe('local history', () => {
 
   it('clears stored history', () => {
     recordHistory({ type: 'tool-used', toolId: 'word-to-pdf', label: 'Opened word-to-pdf' });
-    clearHistory();
+    expect(clearHistory()).toBe(true);
     expect(readHistory()).toEqual([]);
     expect(historyStorageKey()).toContain('history');
+  });
+
+  it('reports malformed history so the interface can offer recovery', () => {
+    window.localStorage.setItem(historyStorageKey(), '{invalid json');
+    expect(readHistoryState()).toEqual({
+      entries: [],
+      error: 'History could not be read on this device.',
+    });
+  });
+
+  it('reports when history cannot be cleared', () => {
+    Object.defineProperty(window, 'localStorage', {
+      configurable: true,
+      get() {
+        throw new Error('Storage disabled');
+      },
+    });
+    expect(clearHistory()).toBe(false);
+  });
+
+  it('does not overwrite unreadable history', () => {
+    window.localStorage.setItem(historyStorageKey(), '{invalid json');
+    expect(
+      recordHistory({ type: 'tool-used', toolId: 'image-editor', label: 'Opened image-editor' })
+        .error,
+    ).toBe('History could not be read on this device.');
+    expect(window.localStorage.getItem(historyStorageKey())).toBe('{invalid json');
+  });
+
+  it('reports history write failures', () => {
+    window.localStorage.setItem = () => {
+      throw new Error('Storage disabled');
+    };
+    expect(
+      recordHistory({ type: 'tool-used', toolId: 'image-editor', label: 'Opened image-editor' })
+        .error,
+    ).toBe('History could not be saved on this device.');
   });
 });
