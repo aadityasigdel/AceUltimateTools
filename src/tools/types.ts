@@ -10,5 +10,7 @@ export interface ToolManifest {
   icon: LucideIcon;
   category: ToolCategory;
   keywords: string[];
+  inputFormats?: string[];
+  outputFormats?: string[];
   component: LazyExoticComponent<ComponentType>;
 }
