@@ -9,14 +9,19 @@ export interface KeyboardShortcut {
 
 export const keyboardShortcuts: KeyboardShortcut[] = [
   { key: 'K', description: 'Open keyboard shortcuts', meta: true },
+  { key: '/', description: 'Focus tool search' },
   { key: 'Escape', description: 'Close dialogs and overlays' },
 ];
 
 interface UseKeyboardShortcutsOptions {
   onOpenShortcuts: () => void;
+  onFocusSearch: () => boolean;
 }
 
-export function useKeyboardShortcuts({ onOpenShortcuts }: UseKeyboardShortcutsOptions): void {
+export function useKeyboardShortcuts({
+  onOpenShortcuts,
+  onFocusSearch,
+}: UseKeyboardShortcutsOptions): void {
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
       const target = event.target as HTMLElement | null;
@@ -26,6 +31,8 @@ export function useKeyboardShortcuts({ onOpenShortcuts }: UseKeyboardShortcutsOp
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
         event.preventDefault();
         onOpenShortcuts();
+      } else if (!isTyping && event.key === '/') {
+        if (onFocusSearch()) event.preventDefault();
       } else if (!isTyping && event.key === '?' && event.shiftKey) {
         event.preventDefault();
         onOpenShortcuts();
@@ -33,5 +40,5 @@ export function useKeyboardShortcuts({ onOpenShortcuts }: UseKeyboardShortcutsOp
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [onOpenShortcuts]);
+  }, [onFocusSearch, onOpenShortcuts]);
 }
