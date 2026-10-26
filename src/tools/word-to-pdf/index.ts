@@ -8,6 +8,6 @@ export const manifest: ToolManifest = {
   description: 'Convert one or many DOCX files to PDF in your browser.',
   icon: FileText,
   category: 'document',
-  keywords: ['word', 'docx', 'doc', 'pdf', 'convert'],
+  keywords: ['word', 'document', 'printable', 'docx', 'pdf', 'convert'],
   component: lazy(() => import('./WordToPdfTool')),
 };
