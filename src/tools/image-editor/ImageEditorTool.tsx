@@ -1,17 +1,29 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Download,
   FlipHorizontal,
   FlipVertical,
+  Redo2,
   RotateCcw,
   RotateCw,
   Undo2,
-  Redo2,
 } from 'lucide-react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { useOutletContext } from 'react-router-dom';
 import ErrorBoundary from '../../core/components/ErrorBoundary';
+import ConfirmDialog from '../../core/components/ConfirmDialog';
 import FileDropzone from '../../core/components/FileDropzone';
+import ToastRegion from '../../core/components/ToastRegion';
 import ToolTemplate from '../../core/components/ToolTemplate';
+import { downloadBlob } from '../../core/files/download';
+import { validateOutputBlob } from '../../core/files/integrity';
+import {
+  formatFileSize,
+  validateFile,
+  type SupportedFileFormat,
+} from '../../core/files/validation';
 import { useToast } from '../../core/hooks/useToast';
+import type { UnsavedWorkContext } from '../../core/unsavedWork';
+import { recordHistory } from '../../utils/history';
 import {
   clamp,
   createInitialState,
@@ -29,7 +41,115 @@ interface HistoryState {
   future: ImageEditorState[];
 }
 
-const imageTypes = ['image/png', 'image/jpeg', 'image/webp', 'image/gif'];
+interface CanvasCapabilities {
+  error: string | null;
+  supportsFilters: boolean;
+}
+
+function getCanvasCapabilities(): CanvasCapabilities {
+  const canvas = document.createElement('canvas');
+  try {
+    const context = canvas.getContext('2d');
+    if (!context) {
+      return {
+        error:
+          'This browser does not support Canvas 2D, which the image editor needs to preview images.',
+        supportsFilters: false,
+      };
+    }
+    if (typeof canvas.toBlob !== 'function') {
+      return {
+        error:
+          'This browser does not support image export. Use a current version of a supported browser.',
+        supportsFilters: 'filter' in context,
+      };
+    }
+    if (typeof URL.createObjectURL !== 'function') {
+      return {
+        error: 'This browser cannot create a temporary local image preview.',
+        supportsFilters: 'filter' in context,
+      };
+    }
+    return { error: null, supportsFilters: 'filter' in context };
+  } catch {
+    return {
+      error: 'Canvas image editing is unavailable in this browser session.',
+      supportsFilters: false,
+    };
+  } finally {
+    canvas.width = 0;
+    canvas.height = 0;
+  }
+}
+
+const imageFormats: readonly SupportedFileFormat[] = [
+  {
+    extension: '.png',
+    mimeTypes: ['image/png'],
+    matchesSignature: (bytes) =>
+      bytes[0] === 0x89 &&
+      bytes[1] === 0x50 &&
+      bytes[2] === 0x4e &&
+      bytes[3] === 0x47 &&
+      bytes[4] === 0x0d &&
+      bytes[5] === 0x0a &&
+      bytes[6] === 0x1a &&
+      bytes[7] === 0x0a,
+  },
+  {
+    extension: '.jpg',
+    mimeTypes: ['image/jpeg'],
+    matchesSignature: (bytes) => bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff,
+  },
+  {
+    extension: '.jpeg',
+    mimeTypes: ['image/jpeg'],
+    matchesSignature: (bytes) => bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff,
+  },
+  {
+    extension: '.webp',
+    mimeTypes: ['image/webp'],
+    matchesSignature: (bytes) =>
+      new TextDecoder().decode(bytes.subarray(0, 4)) === 'RIFF' &&
+      new TextDecoder().decode(bytes.subarray(8, 12)) === 'WEBP',
+  },
+  {
+    extension: '.gif',
+    mimeTypes: ['image/gif'],
+    matchesSignature: (bytes) => {
+      const signature = new TextDecoder().decode(bytes.subarray(0, 6));
+      return signature === 'GIF87a' || signature === 'GIF89a';
+    },
+  },
+];
+
+const imageOutputMimeTypes = {
+  png: 'image/png',
+  jpeg: 'image/jpeg',
+  webp: 'image/webp',
+} as const;
+
+const imageOutputSignature = (format: ImageFormat) => (header: Uint8Array) => {
+  if (format === 'png') {
+    return (
+      header[0] === 0x89 &&
+      header[1] === 0x50 &&
+      header[2] === 0x4e &&
+      header[3] === 0x47 &&
+      header[4] === 0x0d &&
+      header[5] === 0x0a &&
+      header[6] === 0x1a &&
+      header[7] === 0x0a
+    );
+  }
+  if (format === 'jpeg') {
+    return header[0] === 0xff && header[1] === 0xd8 && header[2] === 0xff;
+  }
+  return (
+    new TextDecoder().decode(header.subarray(0, 4)) === 'RIFF' &&
+    new TextDecoder().decode(header.subarray(8, 12)) === 'WEBP'
+  );
+};
 
 function drawImage(
   canvas: HTMLCanvasElement,
@@ -46,35 +166,46 @@ function drawImage(
   canvas.height = outputHeight;
   context.clearRect(0, 0, outputWidth, outputHeight);
   context.save();
-  context.filter = filterString(state.filters);
-  context.translate(outputWidth / 2, outputHeight / 2);
-  context.rotate((state.rotation * Math.PI) / 180);
-  context.scale(state.flipX ? -1 : 1, state.flipY ? -1 : 1);
-  const scale = Math.min(outputWidth / rotated.width, outputHeight / rotated.height);
-  context.drawImage(
-    image,
-    crop.x,
-    crop.y,
-    crop.width,
-    crop.height,
-    (-crop.width * scale) / 2,
-    (-crop.height * scale) / 2,
-    crop.width * scale,
-    crop.height * scale,
-  );
-  context.restore();
+  try {
+    context.filter = filterString(state.filters);
+    context.translate(outputWidth / 2, outputHeight / 2);
+    context.rotate((state.rotation * Math.PI) / 180);
+    context.scale(state.flipX ? -1 : 1, state.flipY ? -1 : 1);
+    const scale = Math.min(outputWidth / rotated.width, outputHeight / rotated.height);
+    context.drawImage(
+      image,
+      crop.x,
+      crop.y,
+      crop.width,
+      crop.height,
+      (-crop.width * scale) / 2,
+      (-crop.height * scale) / 2,
+      crop.width * scale,
+      crop.height * scale,
+    );
+  } finally {
+    context.restore();
+  }
 }
 
 export default function ImageEditorTool() {
+  const { setUnsavedWork } = useOutletContext<UnsavedWorkContext>();
+  const [canvasCapabilities] = useState(getCanvasCapabilities);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const imageRef = useRef<HTMLImageElement | null>(null);
+  const imageLoadId = useRef(0);
   const [fileName, setFileName] = useState('');
+  const [fileSize, setFileSize] = useState(0);
   const [imageUrl, setImageUrl] = useState('');
   const [imageSize, setImageSize] = useState({ width: 0, height: 0 });
   const [history, setHistory] = useState<HistoryState | null>(null);
   const [format, setFormat] = useState<ImageFormat>('png');
   const [quality, setQuality] = useState(0.9);
   const [lockAspect, setLockAspect] = useState(true);
+  const [isLoadingImage, setIsLoadingImage] = useState(false);
+  const [hasUnexportedChanges, setHasUnexportedChanges] = useState(false);
+  const [confirmReplace, setConfirmReplace] = useState(false);
+  const [previewError, setPreviewError] = useState<string | null>(null);
   const { showToast, toasts, dismiss } = useToast();
 
   const state = history?.present;
@@ -84,13 +215,20 @@ export default function ImageEditorTool() {
     if (!canvasRef.current || !imageRef.current || !state || !crop) return;
     const rotated = getRotatedDimensions(crop.width, crop.height, state.rotation);
     const scale = Math.min(1, 900 / rotated.width, 620 / rotated.height);
-    drawImage(
-      canvasRef.current,
-      imageRef.current,
-      state,
-      Math.max(1, Math.round(rotated.width * scale)),
-      Math.max(1, Math.round(rotated.height * scale)),
-    );
+    try {
+      drawImage(
+        canvasRef.current,
+        imageRef.current,
+        state,
+        Math.max(1, Math.round(rotated.width * scale)),
+        Math.max(1, Math.round(rotated.height * scale)),
+      );
+      setPreviewError(null);
+    } catch {
+      setPreviewError(
+        'The preview could not be rendered. Try choosing a smaller image or another browser.',
+      );
+    }
   }, [crop, state]);
 
   useEffect(() => {
@@ -105,35 +243,96 @@ export default function ImageEditorTool() {
   );
 
   const updateState = (next: ImageEditorState) => {
+    setHasUnexportedChanges(true);
+    setUnsavedWork(true);
     setHistory((current) =>
       current ? { past: [...current.past, current.present], present: next, future: [] } : current,
     );
   };
 
-  const loadImage = (file: File) => {
-    if (!imageTypes.includes(file.type)) {
-      showToast('Choose a PNG, JPEG, WebP, or GIF image.', 'error');
+  const loadImage = async (file: File) => {
+    const requestId = ++imageLoadId.current;
+    setIsLoadingImage(true);
+    let validation;
+    try {
+      validation = await validateFile(file, { formats: imageFormats });
+    } catch (error) {
+      if (requestId !== imageLoadId.current) return;
+      setIsLoadingImage(false);
+      showToast(
+        error instanceof Error
+          ? `The image could not be validated: ${error.message}`
+          : 'The image could not be validated.',
+        'error',
+      );
       return;
     }
-    const url = URL.createObjectURL(file);
+    if (requestId !== imageLoadId.current) return;
+    if (!validation.valid) {
+      setIsLoadingImage(false);
+      showToast(validation.issues.map((issue) => issue.message).join(' '), 'error');
+      return;
+    }
+    let url: string;
+    try {
+      url = URL.createObjectURL(file);
+    } catch (error) {
+      setIsLoadingImage(false);
+      showToast(
+        error instanceof Error ? error.message : 'The image preview could not be created.',
+        'error',
+      );
+      return;
+    }
     const image = new Image();
     image.onload = () => {
+      if (requestId !== imageLoadId.current) {
+        URL.revokeObjectURL(url);
+        return;
+      }
+      if (image.naturalWidth === 0 || image.naturalHeight === 0) {
+        URL.revokeObjectURL(url);
+        setIsLoadingImage(false);
+        showToast('This image has invalid dimensions and could not be decoded.', 'error');
+        return;
+      }
       imageRef.current = image;
+      setIsLoadingImage(false);
       setImageUrl(url);
       setFileName(file.name);
+      setFileSize(file.size);
       setImageSize({ width: image.naturalWidth, height: image.naturalHeight });
+      setPreviewError(null);
       setHistory({
         past: [],
         present: createInitialState(image.naturalWidth, image.naturalHeight),
         future: [],
       });
+      setHasUnexportedChanges(false);
+      setUnsavedWork(false);
       showToast('Image loaded locally.', 'success');
     };
     image.onerror = () => {
       URL.revokeObjectURL(url);
+      if (requestId !== imageLoadId.current) return;
+      setIsLoadingImage(false);
       showToast('This image could not be decoded.', 'error');
     };
     image.src = url;
+  };
+
+  const clearImage = () => {
+    imageLoadId.current += 1;
+    imageRef.current = null;
+    setImageUrl('');
+    setFileName('');
+    setFileSize(0);
+    setImageSize({ width: 0, height: 0 });
+    setHistory(null);
+    setPreviewError(null);
+    setIsLoadingImage(false);
+    setHasUnexportedChanges(false);
+    setUnsavedWork(false);
   };
 
   const updateCrop = (key: 'width' | 'height', value: number) => {
@@ -174,7 +373,10 @@ export default function ImageEditorTool() {
     updateState({ ...state, rotation: state.rotation + amount });
   };
 
-  const undo = () =>
+  const undo = () => {
+    if (!history || history.past.length === 0) return;
+    setHasUnexportedChanges(true);
+    setUnsavedWork(true);
     setHistory((current) =>
       current && current.past.length > 0
         ? {
@@ -184,8 +386,12 @@ export default function ImageEditorTool() {
           }
         : current,
     );
+  };
 
-  const redo = () =>
+  const redo = () => {
+    if (!history || history.future.length === 0) return;
+    setHasUnexportedChanges(true);
+    setUnsavedWork(true);
     setHistory((current) =>
       current && current.future.length > 0
         ? {
@@ -195,29 +401,59 @@ export default function ImageEditorTool() {
           }
         : current,
     );
+  };
 
   const exportImage = () => {
     if (!imageRef.current || !state || !crop) return;
     const dimensions = getRotatedDimensions(crop.width, crop.height, state.rotation);
     const output = document.createElement('canvas');
-    drawImage(output, imageRef.current, state, dimensions.width, dimensions.height);
-    output.toBlob(
-      (blob) => {
-        if (!blob) {
-          showToast('The image could not be exported.', 'error');
-          return;
-        }
-        const url = URL.createObjectURL(blob);
-        const anchor = document.createElement('a');
-        anchor.href = url;
-        anchor.download = outputFileName(fileName, format);
-        anchor.click();
-        URL.revokeObjectURL(url);
-        showToast('Image exported successfully.', 'success');
-      },
-      `image/${format}`,
-      format === 'png' ? undefined : quality,
-    );
+    try {
+      if (typeof output.toBlob !== 'function') {
+        throw new Error('This browser does not support image export. Try a current browser.');
+      }
+      drawImage(output, imageRef.current, state, dimensions.width, dimensions.height);
+      output.toBlob(
+        (blob) => {
+          void (async () => {
+            try {
+              if (!blob) throw new Error('The image could not be exported.');
+              const integrity = await validateOutputBlob(blob, {
+                expectedMimeType: imageOutputMimeTypes[format],
+                signature: imageOutputSignature(format),
+              });
+              if (!integrity.valid) throw new Error(integrity.message);
+              downloadBlob(blob, outputFileName(fileName, format));
+              setHasUnexportedChanges(false);
+              setUnsavedWork(false);
+              const historyResult = recordHistory({
+                type: 'image-export',
+                toolId: 'image-editor',
+                label: 'Exported an image',
+              });
+              if (historyResult.error) showToast(historyResult.error, 'warning');
+              showToast('Image download requested. Check your browser’s downloads.', 'success');
+            } catch (error) {
+              showToast(
+                error instanceof Error ? error.message : 'The image could not be exported.',
+                'error',
+              );
+            } finally {
+              output.width = 0;
+              output.height = 0;
+            }
+          })();
+        },
+        imageOutputMimeTypes[format],
+        format === 'png' ? undefined : quality,
+      );
+    } catch (error) {
+      output.width = 0;
+      output.height = 0;
+      showToast(
+        error instanceof Error ? error.message : 'The image could not be exported.',
+        'error',
+      );
+    }
   };
 
   return (
@@ -228,12 +464,30 @@ export default function ImageEditorTool() {
         description="Everything runs locally in your browser. Upload an image to begin."
       >
         {!state && (
-          <FileDropzone
-            accept="image/png,image/jpeg,image/webp,image/gif"
-            title="Drop an image here"
-            description="PNG, JPEG, WebP, and GIF files are supported."
-            onFiles={(files) => files[0] && loadImage(files[0])}
-          />
+          <>
+            {canvasCapabilities.error && (
+              <div className="status-panel status-panel-error" role="alert">
+                <p>{canvasCapabilities.error}</p>
+                <p>Other tools remain available. Try this editor in a current desktop browser.</p>
+              </div>
+            )}
+            <FileDropzone
+              accept=".png,.jpg,.jpeg,.webp,.gif,image/png,image/jpeg,image/webp,image/gif"
+              title="Drop an image here"
+              description="PNG, JPEG, WebP, and GIF files are supported."
+              disabled={isLoadingImage || Boolean(canvasCapabilities.error)}
+              onFiles={(files) => {
+                if (files.length > 1) {
+                  showToast(
+                    'The editor loads one image at a time. Only the first selected file was checked.',
+                    'warning',
+                  );
+                }
+                if (files[0]) void loadImage(files[0]);
+              }}
+            />
+            {isLoadingImage && <p role="status">Validating and decoding image…</p>}
+          </>
         )}
         {state && crop && (
           <div className="image-editor">
@@ -291,15 +545,27 @@ export default function ImageEditorTool() {
               <button
                 className="button button-secondary editor-replace"
                 type="button"
-                onClick={() => setHistory(null)}
+                onClick={() => {
+                  if (hasUnexportedChanges) setConfirmReplace(true);
+                  else clearImage();
+                }}
               >
                 Choose another image
               </button>
             </div>
             <div className="canvas-stage">
+              {previewError && (
+                <p className="status-panel status-panel-error" role="alert">
+                  {previewError}
+                </p>
+              )}
+              <p>
+                {imageSize.width} × {imageSize.height} px · {formatFileSize(fileSize)}
+              </p>
               <canvas
                 ref={canvasRef}
                 aria-label={`Preview of ${fileName}`}
+                role="img"
                 style={{
                   transform: `translate(${state.panX}px, ${state.panY}px) scale(${state.zoom})`,
                 }}
@@ -399,6 +665,12 @@ export default function ImageEditorTool() {
               </fieldset>
               <fieldset>
                 <legend>Adjustments</legend>
+                {!canvasCapabilities.supportsFilters && (
+                  <p className="field-note" role="status">
+                    Canvas filters are unavailable in this browser; adjustment controls are
+                    disabled.
+                  </p>
+                )}
                 {(
                   [
                     ['brightness', 'Brightness', 0, 200],
@@ -415,6 +687,7 @@ export default function ImageEditorTool() {
                       min={min}
                       max={max}
                       value={state.filters[key]}
+                      disabled={!canvasCapabilities.supportsFilters}
                       onChange={(event) => changeFilter(key, Number(event.target.value))}
                     />
                   </label>
@@ -453,18 +726,18 @@ export default function ImageEditorTool() {
             </div>
           </div>
         )}
-        <div className="toast-stack" aria-live="polite">
-          {toasts.map((toast) => (
-            <button
-              className={`toast toast-${toast.tone}`}
-              key={toast.id}
-              type="button"
-              onClick={() => dismiss(toast.id)}
-            >
-              {toast.message}
-            </button>
-          ))}
-        </div>
+        <ToastRegion toasts={toasts} onDismiss={dismiss} />
+        <ConfirmDialog
+          open={confirmReplace}
+          title="Discard image edits?"
+          description="Choosing another image removes the current edits from this page. Export them first if you want to keep a copy."
+          confirmLabel="Discard edits"
+          onCancel={() => setConfirmReplace(false)}
+          onConfirm={() => {
+            clearImage();
+            setConfirmReplace(false);
+          }}
+        />
       </ToolTemplate>
     </ErrorBoundary>
   );
