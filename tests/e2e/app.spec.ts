@@ -2,11 +2,87 @@ import { expect, test } from '@playwright/test';
 
 test('shows the available tools and opens the image editor', async ({ page }) => {
   await page.goto('/');
-  await expect(page.getByRole('heading', { name: 'Ultimate Web Tools' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'What do you need to get done?' })).toBeVisible();
   await expect(page.getByRole('button', { name: /shortcuts/i })).toBeVisible();
   await page.goto('/tools/image-editor');
   await expect(page.getByRole('heading', { name: 'Edit images privately' })).toBeVisible();
   await expect(page.getByRole('button', { name: /choose files/i })).toBeVisible();
+});
+
+test('searches, filters, and remembers favorite tools', async ({ page }) => {
+  await page.goto('/');
+  const search = page.getByRole('searchbox', { name: 'Search tools' });
+  await expect(search).toBeVisible();
+  await page.keyboard.press('/');
+  await expect(search).toBeFocused();
+  await search.fill('make Word document printable');
+  await expect(page.getByRole('link', { name: /Word to PDF/ })).toBeVisible();
+  await expect(page.getByRole('link', { name: /Image Editor/ })).toBeHidden();
+
+  await search.clear();
+  await page.getByRole('button', { name: 'Images' }).click();
+  await expect(page.getByRole('link', { name: /Image Editor/ })).toBeVisible();
+  await expect(page.getByRole('link', { name: /Word to PDF/ })).toBeHidden();
+
+  await page.getByRole('button', { name: 'All tools' }).click();
+  const secondTab = await page.context().newPage();
+  await secondTab.goto('/');
+  await page.getByRole('button', { name: 'Add Image Editor to favorites' }).click();
+  await expect(page.getByRole('status')).toContainText('Added to favorites.');
+  await expect(
+    page.getByRole('button', { name: 'Remove Image Editor from favorites' }),
+  ).toHaveAttribute('aria-pressed', 'true');
+  await expect(
+    secondTab.getByRole('button', { name: 'Remove Image Editor from favorites' }),
+  ).toHaveAttribute('aria-pressed', 'true');
+  await page.reload();
+  await page.getByRole('button', { name: 'Favorites', exact: true }).click();
+  await expect(page.getByRole('link', { name: /Image Editor/ })).toBeVisible();
+  await expect(page.getByRole('link', { name: /Word to PDF/ })).toBeHidden();
+  await search.fill('no matching tool');
+  await expect(page.getByRole('heading', { name: 'No tools found' })).toBeVisible();
+  await page.getByRole('button', { name: 'Show all tools' }).click();
+  await expect(page.getByRole('link', { name: /Image Editor/ })).toBeVisible();
+});
+
+test('clears search, category, and favorites filters in one action', async ({ page }) => {
+  await page.goto('/');
+  const search = page.getByRole('searchbox', { name: 'Search tools' });
+  await search.fill('image editor');
+  await page.getByRole('button', { name: 'Images' }).click();
+  await page.getByRole('button', { name: 'Favorites', exact: true }).click();
+
+  const clearFilters = page.getByRole('button', { name: 'Clear filters' });
+  await expect(clearFilters).toBeVisible();
+  await clearFilters.click();
+
+  await expect(search).toHaveValue('');
+  await expect(page.getByRole('button', { name: 'All tools' })).toHaveAttribute(
+    'aria-pressed',
+    'true',
+  );
+  await expect(page.getByRole('button', { name: 'Favorites', exact: true })).toHaveAttribute(
+    'aria-pressed',
+    'false',
+  );
+  await expect(page.getByRole('link', { name: /Image Editor/ })).toBeVisible();
+  await expect(page.getByRole('link', { name: /Word to PDF/ })).toBeVisible();
+});
+
+test('undoes a favorite change', async ({ page }) => {
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Add Image Editor to favorites' }).click();
+  await expect(
+    page.getByRole('button', { name: 'Remove Image Editor from favorites' }),
+  ).toHaveAttribute('aria-pressed', 'true');
+
+  await page.getByRole('button', { name: 'Undo' }).click();
+
+  await expect(page.getByRole('status')).toContainText('Favorite change undone.');
+  await expect(page.getByRole('button', { name: 'Add Image Editor to favorites' })).toHaveAttribute(
+    'aria-pressed',
+    'false',
+  );
 });
 
 test('opens and closes the keyboard shortcut modal', async ({ page }) => {
@@ -15,4 +91,351 @@ test('opens and closes the keyboard shortcut modal', async ({ page }) => {
   await expect(page.getByRole('dialog', { name: 'Keyboard shortcuts' })).toBeVisible();
   await page.keyboard.press('Escape');
   await expect(page.getByRole('dialog', { name: 'Keyboard shortcuts' })).toBeHidden();
+});
+
+test('shows a recoverable not-found page for an unknown tool route', async ({ page }) => {
+  await page.goto('/tools/not-registered');
+  await expect(page.getByRole('heading', { name: 'Tool unavailable' })).toBeVisible();
+  await page.getByRole('link', { name: 'Return to all tools' }).click();
+  await expect(page.getByRole('heading', { name: 'What do you need to get done?' })).toBeVisible();
+});
+
+test('shows a loading state while a lazy tool chunk is pending', async ({ browser }) => {
+  const context = await browser.newContext({ serviceWorkers: 'block' });
+  const page = await context.newPage();
+  await page.route(/ImageEditorTool.*\.js$/, async (route) => {
+    const response = await route.fetch();
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    await route.fulfill({ response });
+  });
+  await page.goto('/tools/image-editor');
+  await expect(page.getByRole('status', { name: 'Loading Image Editor' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Edit images privately' })).toBeVisible();
+  await context.close();
+});
+
+test('recovers to the catalog when a lazy tool import fails', async ({ browser }) => {
+  const context = await browser.newContext({ serviceWorkers: 'block' });
+  const page = await context.newPage();
+  await page.route(/ImageEditorTool.*\.js$/, (route) => route.abort());
+  await page.goto('/tools/image-editor');
+  await expect(page.getByRole('alert')).toContainText('Image Editor could not be loaded or run.');
+  await page.getByRole('link', { name: 'Return to all tools' }).click();
+  await expect(page.getByRole('heading', { name: 'What do you need to get done?' })).toBeVisible();
+  await context.close();
+});
+
+test('recovers to the catalog when a loaded tool fails while rendering', async ({ browser }) => {
+  const context = await browser.newContext({ serviceWorkers: 'block' });
+  const page = await context.newPage();
+  await page.route(/ImageEditorTool.*\.js$/, (route) =>
+    route.fulfill({
+      contentType: 'text/javascript',
+      body: 'export default function FailedTool() { throw new Error("test rendering failure"); }',
+    }),
+  );
+  await page.goto('/tools/image-editor');
+  await expect(page.getByRole('alert')).toContainText('Image Editor could not be loaded or run.');
+  await page.getByRole('link', { name: 'Return to all tools' }).click();
+  await expect(page.getByRole('heading', { name: 'What do you need to get done?' })).toBeVisible();
+  await context.close();
+});
+
+test('persists theme preference and clears local activity', async ({ page }) => {
+  await page.goto('/');
+  const theme = page.getByRole('combobox', { name: 'Color theme' });
+  await theme.selectOption('dark');
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
+  await page.reload();
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
+  await theme.selectOption('system');
+  await page.emulateMedia({ colorScheme: 'dark' });
+  await expect(page.locator('body')).toHaveCSS('background-color', 'rgb(17, 24, 35)');
+  await page.emulateMedia({ colorScheme: 'light' });
+  await expect(page.locator('body')).toHaveCSS('background-color', 'rgb(245, 247, 251)');
+
+  await page.getByRole('link', { name: /Word to PDF/ }).click();
+  await page.getByRole('link', { name: /Ultimate Web Tools/ }).click();
+  await expect(page.getByRole('region', { name: 'Local activity' })).toContainText('Word to PDF');
+  await expect(
+    page.getByRole('region', { name: 'Local activity' }).getByRole('listitem'),
+  ).toHaveCount(1);
+  await page.getByRole('button', { name: 'Clear history' }).click();
+  const clearDialog = page.getByRole('dialog', { name: 'Clear local activity?' });
+  await expect(clearDialog).toBeVisible();
+  await expect(clearDialog.getByRole('button', { name: 'Cancel' })).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(clearDialog).toBeHidden();
+  await expect(page.getByRole('button', { name: 'Clear history' })).toBeFocused();
+  await expect(page.getByRole('region', { name: 'Local activity' })).toContainText('Word to PDF');
+
+  await page.getByRole('button', { name: 'Clear history' }).click();
+  await page
+    .getByRole('dialog', { name: 'Clear local activity?' })
+    .getByRole('button', {
+      name: 'Clear history',
+    })
+    .click();
+  await expect(page.getByText('Your recent tool activity will appear here.')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Clear history' })).toBeDisabled();
+});
+
+test('shows offline and restored connectivity status', async ({ browser }) => {
+  const context = await browser.newContext({ serviceWorkers: 'block' });
+  const page = await context.newPage();
+  await page.goto('/');
+  await context.setOffline(true);
+  await expect(page.getByRole('status')).toContainText('You’re offline.');
+  await context.setOffline(false);
+  await expect(page.getByRole('status')).toContainText('Connection restored.');
+  await context.close();
+});
+
+test('waits for confirmation before applying a service worker update', async ({ browser }) => {
+  const context = await browser.newContext({ serviceWorkers: 'block' });
+  const page = await context.newPage();
+  await page.addInitScript(() => {
+    const serviceWorkerContainer = navigator.serviceWorker;
+    Object.defineProperty(serviceWorkerContainer, 'getRegistration', {
+      configurable: true,
+      value: async () => ({
+        waiting: {
+          postMessage: (message: { type: string }) => {
+            sessionStorage.setItem('test-update-message', message.type);
+            queueMicrotask(() =>
+              serviceWorkerContainer.dispatchEvent(new Event('controllerchange')),
+            );
+          },
+        },
+      }),
+    });
+  });
+  await page.goto('/tools/image-editor');
+  await page.locator('input[type="file"]').setInputFiles({
+    name: 'one-pixel.gif',
+    mimeType: 'image/gif',
+    buffer: Buffer.from('R0lGODlhAQABAAD/ACwAAAAAAQABAAACADs=', 'base64'),
+  });
+  await expect(page.locator('canvas[aria-label="Preview of one-pixel.gif"]')).toBeVisible();
+  await page.getByRole('button', { name: 'Rotate right' }).click();
+  await page.evaluate(() => window.dispatchEvent(new Event('app:updateavailable')));
+
+  const updateBanner = page.getByRole('status').filter({ hasText: 'An app update is ready.' });
+  await expect(updateBanner).toBeVisible();
+  await page.getByRole('button', { name: 'Review update' }).click();
+  const updateDialog = page.getByRole('dialog', { name: 'Update the app?' });
+  await expect(updateDialog).toBeVisible();
+  await expect(updateDialog).toContainText(
+    'Export your image first, or confirm to discard its unexported changes.',
+  );
+  await updateDialog.getByRole('button', { name: 'Cancel' }).click();
+  await expect(updateDialog).toBeHidden();
+  await expect(page.locator('canvas[aria-label="Preview of one-pixel.gif"]')).toBeVisible();
+  await expect(updateBanner).toBeVisible();
+
+  await page.getByRole('button', { name: 'Review update' }).click();
+  const navigation = page.waitForNavigation({ waitUntil: 'domcontentloaded' });
+  await page
+    .getByRole('dialog', { name: 'Update the app?' })
+    .getByRole('button', {
+      name: 'Update now',
+    })
+    .click();
+  await navigation;
+
+  expect(await page.evaluate(() => sessionStorage.getItem('test-update-message'))).toBe(
+    'SKIP_WAITING',
+  );
+  await expect(page.getByRole('heading', { name: 'Edit images privately' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Choose files' })).toBeVisible();
+  await expect(page.locator('canvas[aria-label="Preview of one-pixel.gif"]')).toHaveCount(0);
+  await context.close();
+});
+
+test('reports when a confirmed service worker update is no longer waiting', async ({ browser }) => {
+  const context = await browser.newContext({ serviceWorkers: 'block' });
+  const page = await context.newPage();
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator.serviceWorker, 'getRegistration', {
+      configurable: true,
+      value: async () => ({ waiting: null }),
+    });
+  });
+  await page.goto('/');
+  await page.evaluate(() => window.dispatchEvent(new Event('app:updateavailable')));
+  await page.getByRole('button', { name: 'Review update' }).click();
+  await page
+    .getByRole('dialog', { name: 'Update the app?' })
+    .getByRole('button', {
+      name: 'Update now',
+    })
+    .click();
+
+  await expect(page.getByRole('alert')).toContainText(
+    'The waiting update is no longer available. Reload later to check again.',
+  );
+  await expect(page.getByRole('dialog', { name: 'Update the app?' })).toBeHidden();
+  await expect(page.getByRole('heading', { name: 'What do you need to get done?' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Review update' })).toBeVisible();
+  await context.close();
+});
+
+test('explains unavailable Canvas support and disables image selection', async ({ browser }) => {
+  const context = await browser.newContext({ serviceWorkers: 'block' });
+  const page = await context.newPage();
+  await page.addInitScript(() => {
+    Object.defineProperty(HTMLCanvasElement.prototype, 'getContext', {
+      configurable: true,
+      value: () => null,
+    });
+  });
+  await page.goto('/tools/image-editor');
+
+  await expect(page.getByRole('alert')).toContainText('does not support Canvas 2D');
+  await expect(page.getByRole('button', { name: 'Choose files' })).toBeDisabled();
+  await context.close();
+});
+
+test('warns before navigating away from unexported image edits', async ({ page }) => {
+  await page.goto('/tools/image-editor');
+  await page.locator('input[type="file"]').setInputFiles({
+    name: 'one-pixel.gif',
+    mimeType: 'image/gif',
+    buffer: Buffer.from('R0lGODlhAQABAAD/ACwAAAAAAQABAAACADs=', 'base64'),
+  });
+  await expect(page.locator('canvas[aria-label="Preview of one-pixel.gif"]')).toBeVisible();
+  await page.getByRole('button', { name: 'Rotate right' }).click();
+
+  const unsavedDialog = page.getByRole('dialog', { name: 'Leave with unsaved changes?' });
+  await page.getByRole('link', { name: /Ultimate Web Tools/ }).click();
+  await expect(unsavedDialog).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(unsavedDialog).toBeHidden();
+  await expect(page.locator('canvas[aria-label="Preview of one-pixel.gif"]')).toBeVisible();
+
+  await page.getByRole('link', { name: /Ultimate Web Tools/ }).click();
+  await unsavedDialog.getByRole('button', { name: 'Leave page' }).click();
+  await expect(page.getByRole('heading', { name: 'What do you need to get done?' })).toBeVisible();
+});
+
+test('keeps discovery and tool controls usable on a narrow reduced-motion viewport', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.goto('/');
+  await expect(page.getByRole('searchbox', { name: 'Search tools' })).toBeVisible();
+  await expect
+    .poll(() =>
+      page.evaluate(
+        () => document.documentElement.scrollWidth <= document.documentElement.clientWidth,
+      ),
+    )
+    .toBe(true);
+  await expect(page.getByRole('button', { name: 'Add Image Editor to favorites' })).toHaveCSS(
+    'width',
+    '44px',
+  );
+  expect(
+    await page.evaluate(() => window.matchMedia('(prefers-reduced-motion: reduce)').matches),
+  ).toBe(true);
+
+  await page.goto('/tools/video-downloader');
+  await expect(page.getByLabel('Video URL', { exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Inspect link' })).toBeVisible();
+  await expect
+    .poll(() =>
+      page.evaluate(
+        () => document.documentElement.scrollWidth <= document.documentElement.clientWidth,
+      ),
+    )
+    .toBe(true);
+});
+
+test('discloses YouTube metadata requests and supports retry', async ({ page }) => {
+  let requests = 0;
+  await page.route(/youtube\.com\/oembed/, async (route) => {
+    requests += 1;
+    if (requests === 1) {
+      await route.abort();
+      return;
+    }
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        title: 'Example video',
+        author_name: 'Example author',
+        thumbnail_url: 'https://i.ytimg.com/vi/example/hqdefault.jpg',
+      }),
+    });
+  });
+  await page.goto('/tools/video-downloader');
+  await expect(page.getByText(/video URL is sent to YouTube’s oEmbed service/i)).toBeVisible();
+  await page
+    .getByLabel('Video URL', { exact: true })
+    .fill('https://www.youtube.com/watch?v=example');
+  await page.getByRole('button', { name: 'Inspect link' }).click();
+  await expect(page.getByRole('status')).toContainText('metadata could not be loaded');
+  await page.getByRole('button', { name: 'Retry metadata lookup' }).click();
+  await expect(page.getByRole('heading', { name: 'Example video' })).toBeVisible();
+  await expect(page.locator('.video-thumbnail')).toHaveAttribute(
+    'src',
+    'https://i.ytimg.com/vi/example/hqdefault.jpg',
+  );
+});
+
+test('non-YouTube link validation does not remain in a loading state', async ({ page }) => {
+  await page.goto('/tools/video-downloader');
+  await page
+    .getByLabel('Video URL', { exact: true })
+    .fill('https://www.tiktok.com/@creator/video/12345');
+  await page.getByRole('button', { name: 'Inspect link' }).click();
+  await expect(page.getByRole('heading', { name: 'Link validated' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Inspect link' })).toBeEnabled();
+});
+
+test('loads the app shell and tool route offline after the first visit', async ({ browser }) => {
+  const context = await browser.newContext();
+  const page = await context.newPage();
+  await page.goto('/');
+  await page.evaluate(() => navigator.serviceWorker.ready);
+  await page.waitForFunction(() => navigator.serviceWorker.controller !== null);
+  const cachedImageTool = await page.evaluate(async () => {
+    const cache = await caches.open('ultimate-web-tools-v2');
+    const cachedPaths = (await cache.keys()).map((request) => new URL(request.url).pathname);
+    const imageToolPath = cachedPaths.find((path) => /\/ImageEditorTool-.*\.js$/.test(path));
+    return imageToolPath ? { imageToolPath, cached: !!(await cache.match(imageToolPath)) } : null;
+  });
+  expect(cachedImageTool?.cached).toBe(true);
+  await page.evaluate(() => fetch('/uncached-private-resource'));
+  const arbitraryResourceWasNotCached = await page.evaluate(async () => {
+    const cache = await caches.open('ultimate-web-tools-v2');
+    return !(await cache.match('/uncached-private-resource'));
+  });
+  expect(arbitraryResourceWasNotCached).toBe(true);
+  await context.setOffline(true);
+  const cachedImageToolAvailableOffline = await page.evaluate(async (path) => {
+    if (!path) return false;
+    try {
+      return (await fetch(path)).ok;
+    } catch {
+      return false;
+    }
+  }, cachedImageTool?.imageToolPath ?? null);
+  expect(cachedImageToolAvailableOffline).toBe(true);
+  await page.goto('/tools/image-editor');
+  await expect(page.getByRole('heading', { name: 'Edit images privately' })).toBeVisible();
+  await expect(page.getByRole('button', { name: /choose files/i })).toBeVisible();
+
+  const uncachedRequestFailed = await page.evaluate(async () => {
+    try {
+      await fetch('/uncached-private-resource');
+      return false;
+    } catch {
+      return true;
+    }
+  });
+  expect(uncachedRequestFailed).toBe(true);
+  await context.close();
 });
