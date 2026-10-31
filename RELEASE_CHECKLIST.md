@@ -19,7 +19,9 @@
 - [ ] Test Word-to-PDF and image export with representative local files.
 - [ ] Verify keyboard navigation and visible focus states.
 
-## Deployment
+## Deployment (conditional on selected target)
+
+Run only the checks applicable to the deployment target selected for this release. Deployment choices are operational and are not product acceptance criteria; a Docker image is not required for a product release unless the release plan explicitly selects that target.
 
 - [ ] Build and tag the Docker image with the release version.
 - [ ] Verify `GET /health` returns `200` and `ok`.
