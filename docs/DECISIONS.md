@@ -227,7 +227,13 @@ Browser heap readings were partial and inconsistent (one 12 MP workflow reported
 - Generated 12 MP JPEG, 4000x3000, approximately 6.78 MB: load 2.09-2.36 seconds; export about 1.11 seconds; load heartbeat delay 1.47-1.68 seconds.
 - Generated 24 MP WebP, 6000x4000, approximately 11.24 MB: load 4.76-4.88 seconds; export 10.2-10.4 seconds; heartbeat delay 2.0-2.4 seconds; output approximately 12.1 MB. The editor preview canvas was smaller than the source, while export processed the full crop dimensions.
 - These image timings were observed in both installed Chromium browsers. A supported GIF load and preview-URL replacement cleanup were also exercised in E2E. No unsupported format was used as evidence of supported resource behavior.
-- An injected export failure produced an error rather than a success state; canvas cleanup and retry were exercised. Repeated conversions/exports were not measured for accumulating memory use.
+- An injected export failure produced an error rather than a success state; canvas cleanup and retry were exercised.
+
+### Repeated resource-lifecycle checks
+
+- On 2026-10-31, Playwright 1.64.0 ran three sequential generated-fixture DOCX conversions and three tiny generated PNG edit/export cycles in headless Chromium 156.0.8078.4, Firefox 157.0, and Playwright WebKit 27.2.
+- All six per-engine workflows passed. Generated PDFs had a `%PDF-` signature; the temporary DOCX preview/render elements were absent after each conversion; export canvases were reset to zero dimensions; image object URLs returned to baseline after replacement.
+- This tests repeatable cleanup for small generated fixtures, not repeated large-file stress, process-memory accumulation, native Safari, or representative documents and photographs. No per-operation memory measurements were taken.
 
 ### Recommendation and remaining evidence
 
@@ -236,7 +242,7 @@ Browser heap readings were partial and inconsistent (one 12 MP workflow reported
 - The guard runs after DOCX reading and Mammoth parsing; it does not cap memory or latency in those earlier stages.
 - Do not add a hard image size/pixel limit from this run. The 24 MP export's roughly 10-second duration and multi-second heartbeat delay support a future warning/optimization investigation, but not a device-independent rejection threshold.
 - The production build reports a roughly 995 KB minified Word-to-PDF chunk. Heavy dependencies are route-lazy, but reducing that chunk is a separate load-performance follow-up; no bundle restructuring was included here.
-- Test lower-memory hardware, non-Chromium browsers, representative licensed DOCX/image corpora, mixed-content documents, repeated runs, and near-boundary canvas heights before closing the resource criterion. Firefox and Safari were not tested.
+- Test lower-memory hardware, representative licensed DOCX/image corpora, mixed-content documents, repeated large-file runs, and near-boundary canvas heights before closing the resource criterion. The repeat-cycle smoke test ran in Chromium, Firefox, and Playwright WebKit; full cross-engine workflows and native Safari remain unverified.
 
 ## D7 — User-Confirmed Service Worker Updates
 

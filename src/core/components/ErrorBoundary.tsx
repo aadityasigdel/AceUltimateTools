@@ -2,6 +2,7 @@ import { Component, type ErrorInfo, type ReactNode } from 'react';
 
 interface ErrorBoundaryProps {
   children: ReactNode;
+  fallback?: ReactNode;
 }
 
 interface ErrorBoundaryState {
@@ -21,10 +22,11 @@ export default class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBo
 
   render() {
     if (this.state.hasError) {
+      if (this.props.fallback) return this.props.fallback;
       return (
         <div className="status-panel status-panel-error" role="alert">
-          <strong>This tool could not be loaded.</strong>
-          <p>Refresh the page and try again. Your files have not been uploaded.</p>
+          <strong>This tool could not be loaded or run.</strong>
+          <p>Reload the page and try again. Your files have not been uploaded.</p>
         </div>
       );
     }
