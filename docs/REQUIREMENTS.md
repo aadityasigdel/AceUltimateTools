@@ -428,6 +428,8 @@ The application must support:
 - Light theme.
 - Dark theme.
 - System theme preference.
+- Additional selectable Midnight, Forest, and Rose palettes.
+- Default new installations to the Midnight palette while keeping System selectable.
 - Persistent user preference.
 - Correct initial theme application to minimize visual flashing.
 - Consistent styling across the shell and tool interfaces.

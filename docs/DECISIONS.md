@@ -208,7 +208,7 @@ The DOCX converter does reject documents whose projected 1.5x render height exce
 
 ### Test environment
 
-Resource probes used Windows 11 Pro build 26300 on an AMD Ryzen 7 4800H machine with 16 logical processors and 15.37 GiB RAM; approximately 3.6 GiB was free at the time of the host-memory snapshot. Playwright 1.64.0 ran headless Chrome 156.0.8078.74 and Edge 156.0.4314.50 at 1440x900. `navigator.deviceMemory` reported 16 GiB. These are both Chromium-based environments, not independent browser engines.
+Resource probes used Windows 11 Pro build 26300 on an AMD Ryzen 7 4800H machine with 16 logical processors and 15.37 GiB RAM; approximately 3.6 GiB was free at the original host-memory snapshot. A later snapshot before the 2026-10-31 cross-engine probe showed approximately 5.18 GiB free. Playwright 1.64.0 ran headless Chrome 156.0.8078.74 and Edge 156.0.4314.50 at 1440x900 in the original probes. `navigator.deviceMemory` reported 16 GiB. Those original runs were Chromium-based and did not compare independent browser engines.
 
 Browser heap readings were partial and inconsistent (one 12 MP workflow reported approximately 119 MiB); they are not process-memory measurements. The available-memory figure is a system snapshot, not per-test attribution. No reliable per-operation memory delta was available.
 
@@ -233,16 +233,20 @@ Browser heap readings were partial and inconsistent (one 12 MP workflow reported
 
 - On 2026-10-31, Playwright 1.64.0 ran three sequential generated-fixture DOCX conversions and three tiny generated PNG edit/export cycles in headless Chromium 156.0.8078.4, Firefox 157.0, and Playwright WebKit 27.2.
 - All six per-engine workflows passed. Generated PDFs had a `%PDF-` signature; the temporary DOCX preview/render elements were absent after each conversion; export canvases were reset to zero dimensions; image object URLs returned to baseline after replacement.
-- This tests repeatable cleanup for small generated fixtures, not repeated large-file stress, process-memory accumulation, native Safari, or representative documents and photographs. No per-operation memory measurements were taken.
+- The full 105-test E2E suite, including a sequential 12/24 MP probe, ran with one worker to avoid concurrent browser resource pressure. At a 1280x720 viewport, each generated 4000x3000 patterned-gradient JPEG and 6000x4000 WebP was exported to PNG and passed the output-signature check. Chromium 156.0.8078.4: 12 MP, 311,321-byte input, 319 ms load, 907 ms export, 1,735,159-byte output, 432 ms maximum heartbeat delay; 24 MP, 148,692-byte input, 398 ms load, 1,397 ms export, 1,899,985-byte output, 836 ms maximum heartbeat delay. Firefox 157.0: 12 MP, 447,740-byte input, 301 ms load, 577 ms export, 2,942,357-byte output, 150 ms maximum heartbeat delay; 24 MP, 164,132-byte input, 404 ms load, 820 ms export, 3,219,016-byte output, 355 ms maximum heartbeat delay. Playwright WebKit 27.2: 12 MP, 336,289-byte input, 192 ms load, 2,153 ms export, 1,610,672-byte output, 1,492 ms maximum heartbeat delay; 24 MP, 163,580-byte input, 179 ms load, 2,937 ms export, 1,159,557-byte output, 2,044 ms maximum heartbeat delay.
+- The probe's heartbeat ran from file selection through export/download handling. Its maximum interval is an event-loop responsiveness observation, not an isolated export latency or a process-memory measurement. The synthetic gradient is not a representative photograph, and its compressed byte size should not be used to set a file-size limit. `navigator.deviceMemory` was available only in Chromium (16 GiB); Firefox and Playwright WebKit did not expose it.
+- The synthetic 24 MP source compresses to under 165 KB because it contains only a gradient and repeated translucent rectangles. It exercises decoded dimensions and canvas export, not realistic photo file sizes, entropy, or decoder pressure; these measurements do not displace the earlier 24 MP WebP real-size probe recorded above.
+- All 105 tests passed across the three configured Playwright engines on 2026-10-31.
+- These checks do not establish repeated large-file stability, process-memory accumulation, native Safari, or representative document/photo behavior. No per-operation memory measurements were taken.
 
 ### Recommendation and remaining evidence
 
 - Keep DOCX/image input-byte limits and image pixel-count limits deferred. These generated-fixture results on one desktop are not a safe basis for universal caps.
 - Retain the DOCX 32,767-pixel render-height rejection as a correctness safeguard for the current single-canvas implementation. It is a hard rejection after DOCX parsing, not an input-size setting. A 26,995-pixel render succeeded and a 94,000-pixel-class render failed blank before the guard; the exact boundary was not exhaustively calibrated.
 - The guard runs after DOCX reading and Mammoth parsing; it does not cap memory or latency in those earlier stages.
-- Do not add a hard image size/pixel limit from this run. The 24 MP export's roughly 10-second duration and multi-second heartbeat delay support a future warning/optimization investigation, but not a device-independent rejection threshold.
+- Do not add a hard image size/pixel limit from these runs. The 24 MP Chromium export's roughly 10-second duration and multi-second heartbeat delay, plus the 12 MP Playwright WebKit heartbeat delay observed in this probe, support a future responsiveness/optimization investigation, but not a device-independent rejection threshold.
 - The production build reports a roughly 995 KB minified Word-to-PDF chunk. Heavy dependencies are route-lazy, but reducing that chunk is a separate load-performance follow-up; no bundle restructuring was included here.
-- Test lower-memory hardware, representative licensed DOCX/image corpora, mixed-content documents, repeated large-file runs, and near-boundary canvas heights before closing the resource criterion. The repeat-cycle smoke test ran in Chromium, Firefox, and Playwright WebKit; full cross-engine workflows and native Safari remain unverified.
+- Test lower-memory hardware, representative licensed DOCX/image corpora, mixed-content documents, repeated large-file runs, and near-boundary canvas heights before closing the resource criterion. The full automated E2E suite ran in Chromium, Firefox, and Playwright WebKit; native Safari and representative resource/fidelity behavior remain unverified.
 
 ## D7 — User-Confirmed Service Worker Updates
 
