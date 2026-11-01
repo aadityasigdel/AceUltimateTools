@@ -219,7 +219,7 @@ export default function WordToPdfTool() {
   return (
     <ErrorBoundary>
       <ToolTemplate
-        eyebrow="Document converter"
+        label="Document converter"
         title="Word to PDF"
         description="Convert DOCX files locally. Basic text styling, headings, lists, tables, and hyperlinks are tested; complex layouts, headers and footers, and exact pagination may differ. Files never leave your device."
       >

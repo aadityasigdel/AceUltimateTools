@@ -1,8 +1,10 @@
 export type HistoryEventType = 'tool-used' | 'conversion' | 'image-export';
+export type HistoryStatus = 'completed' | 'partial' | 'failed';
 
 export interface HistoryEntry {
   id: string;
   type: HistoryEventType;
+  status: HistoryStatus;
   toolId: string;
   label: string;
   createdAt: string;
@@ -22,6 +24,13 @@ export interface HistoryWriteResult {
   error: string | null;
 }
 
+function isHistoryMetadata(value: unknown): value is Record<string, string | number> {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  return Object.values(value).every(
+    (item) => typeof item === 'string' || (typeof item === 'number' && Number.isFinite(item)),
+  );
+}
+
 export function readHistoryState(): HistoryReadResult {
   if (typeof window === 'undefined') return { entries: [], error: null };
   try {
@@ -34,16 +43,34 @@ export function readHistoryState(): HistoryReadResult {
         error: 'Saved history could not be read. Clear it to start a new history.',
       };
     }
-    const entries = parsed.filter((entry): entry is HistoryEntry => {
-      if (!entry || typeof entry !== 'object') return false;
+    const entries = parsed.flatMap((entry): HistoryEntry[] => {
+      if (!entry || typeof entry !== 'object') return [];
       const value = entry as Partial<HistoryEntry>;
-      return (
+      if (
         typeof value.id === 'string' &&
         typeof value.toolId === 'string' &&
         typeof value.label === 'string' &&
         typeof value.createdAt === 'string' &&
-        (value.type === 'tool-used' || value.type === 'conversion' || value.type === 'image-export')
-      );
+        (value.type === 'tool-used' || value.type === 'conversion' || value.type === 'image-export') &&
+        (value.status === undefined ||
+          value.status === 'completed' ||
+          value.status === 'partial' ||
+          value.status === 'failed') &&
+        (value.metadata === undefined || isHistoryMetadata(value.metadata))
+      ) {
+        return [
+          {
+            id: value.id,
+            type: value.type,
+            status: value.status ?? 'completed',
+            toolId: value.toolId,
+            label: value.label,
+            createdAt: value.createdAt,
+            ...(value.metadata ? { metadata: value.metadata } : {}),
+          },
+        ];
+      }
+      return [];
     });
     return { entries, error: null };
   } catch {
@@ -55,9 +82,12 @@ export function readHistory(): HistoryEntry[] {
   return readHistoryState().entries;
 }
 
-export function recordHistory(entry: Omit<HistoryEntry, 'id' | 'createdAt'>): HistoryWriteResult {
+export function recordHistory(
+  entry: Omit<HistoryEntry, 'id' | 'createdAt' | 'status'> & { status?: HistoryStatus },
+): HistoryWriteResult {
   const next: HistoryEntry = {
     ...entry,
+    status: entry.status ?? 'completed',
     id: `${Date.now()}-${Math.random().toString(36).slice(2)}`,
     createdAt: new Date().toISOString(),
   };

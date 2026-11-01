@@ -129,6 +129,7 @@ test('converts a DOCX containing the tested basic-formatting profile', async ({ 
     };
   });
   await page.goto('/tools/word-to-pdf');
+  await expect(page.getByRole('heading', { name: 'Word to PDF', level: 1 })).toBeVisible();
   await expect(
     page.getByText(/Basic text styling, headings, lists, tables, and hyperlinks/),
   ).toBeVisible();
@@ -663,4 +664,60 @@ test('reports an image export with an invalid output signature', async ({ page }
   await expect(page.locator('canvas[aria-label="Preview of tiny.png"]')).toBeVisible();
   await page.getByRole('button', { name: 'Export image' }).click();
   await expect(page.locator('.toast-error')).toContainText('expected file signature');
+});
+
+test('selects a freeform crop, resets and undoes it, then exports the chosen dimensions and name', async ({
+  page,
+}) => {
+  await page.goto('/tools/image-editor');
+  const pngDataUrl = await page.evaluate(() => {
+    const canvas = document.createElement('canvas');
+    canvas.width = 100;
+    canvas.height = 80;
+    const context = canvas.getContext('2d');
+    if (!context) throw new Error('Canvas rendering is unavailable.');
+    context.fillStyle = '#4263eb';
+    context.fillRect(0, 0, canvas.width, canvas.height);
+    return canvas.toDataURL('image/png');
+  });
+  await page.locator('input[type="file"]').setInputFiles({
+    name: 'freeform.png',
+    mimeType: 'image/png',
+    buffer: Buffer.from(pngDataUrl.split(',')[1], 'base64'),
+  });
+
+  const cropPreview = page.getByRole('group', { name: 'Image preview. Drag to select a crop.' });
+  await expect(cropPreview).toBeVisible();
+  await cropPreview.scrollIntoViewIfNeeded();
+  const bounds = await cropPreview.boundingBox();
+  if (!bounds) throw new Error('The image preview bounds were unavailable.');
+  await page.mouse.move(bounds.x + bounds.width * 0.25, bounds.y + bounds.height * 0.25);
+  await page.mouse.down();
+  await page.mouse.move(bounds.x + bounds.width * 0.75, bounds.y + bounds.height * 0.75);
+  await expect(page.locator('.crop-selection')).toBeVisible();
+  await page.mouse.up();
+
+  const cropWidth = page.getByRole('spinbutton', { name: 'Width', exact: true });
+  const cropHeight = page.getByRole('spinbutton', { name: 'Height', exact: true });
+  await expect(cropWidth).toHaveValue('50');
+  await expect(cropHeight).toHaveValue('40');
+  await page.getByRole('button', { name: 'Reset edits' }).click();
+  await expect(cropWidth).toHaveValue('100');
+  await page.getByRole('button', { name: 'Undo' }).click();
+  await expect(cropWidth).toHaveValue('50');
+
+  await page.getByLabel('Output width (px)').fill('80');
+  await expect(page.getByText('Output dimensions: 80 × 64 px')).toBeVisible();
+  await page.getByLabel('File name (without extension)').fill('custom-export');
+  const downloadPromise = page.waitForEvent('download');
+  await page.getByRole('button', { name: 'Export image' }).click();
+  const download = await downloadPromise;
+  expect(download.suggestedFilename()).toBe('custom-export.png');
+  const stream = await download.createReadStream();
+  if (!stream) throw new Error('The image download stream was unavailable.');
+  const chunks: Buffer[] = [];
+  for await (const chunk of stream) chunks.push(Buffer.from(chunk));
+  const output = Buffer.concat(chunks);
+  expect(output.readUInt32BE(16)).toBe(80);
+  expect(output.readUInt32BE(20)).toBe(64);
 });

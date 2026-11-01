@@ -85,7 +85,7 @@ export default function VideoDownloaderTool() {
   return (
     <ErrorBoundary>
       <ToolTemplate
-        eyebrow="Authorized media workflow"
+        label="Authorized media workflow"
         title="Inspect a video link"
         description="Validate supported links and continue through the platform’s own sharing or download permissions. This tool does not bypass access controls or remove watermarks."
       >

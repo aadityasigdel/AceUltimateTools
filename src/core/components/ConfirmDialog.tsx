@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef } from 'react';
+import { useCallback, useEffect, useId, useRef } from 'react';
 
 interface ConfirmDialogProps {
   open: boolean;
@@ -20,17 +20,40 @@ export default function ConfirmDialog({
   const id = useId();
   const dialogRef = useRef<HTMLDialogElement>(null);
   const cancelRef = useRef<HTMLButtonElement>(null);
+  const previouslyFocusedRef = useRef<HTMLElement | null>(null);
+  const restoreFocusFrameRef = useRef<number | null>(null);
+  const restoreFocus = useCallback(() => {
+    const previouslyFocused = previouslyFocusedRef.current;
+    previouslyFocusedRef.current = null;
+    if (!previouslyFocused?.isConnected) return;
+    if (restoreFocusFrameRef.current !== null) {
+      cancelAnimationFrame(restoreFocusFrameRef.current);
+    }
+    restoreFocusFrameRef.current = requestAnimationFrame(() => {
+      restoreFocusFrameRef.current = requestAnimationFrame(() => {
+        if (previouslyFocused.isConnected) previouslyFocused.focus();
+        restoreFocusFrameRef.current = null;
+      });
+    });
+  }, []);
 
   useEffect(() => {
     const dialog = dialogRef.current;
     if (!dialog) return;
     if (open && !dialog.open) {
+      if (restoreFocusFrameRef.current !== null) {
+        cancelAnimationFrame(restoreFocusFrameRef.current);
+        restoreFocusFrameRef.current = null;
+      }
+      previouslyFocusedRef.current =
+        document.activeElement instanceof HTMLElement ? document.activeElement : null;
       dialog.showModal();
       cancelRef.current?.focus();
     } else if (!open && dialog.open) {
       dialog.close();
+      restoreFocus();
     }
-  }, [open]);
+  }, [open, restoreFocus]);
 
   return (
     <dialog
@@ -38,6 +61,16 @@ export default function ConfirmDialog({
       className="confirm-dialog"
       aria-labelledby={`${id}-title`}
       aria-describedby={`${id}-description`}
+      onClose={() => {
+        restoreFocus();
+        if (open) onCancel();
+      }}
+      onKeyDown={(event) => {
+        if (event.key !== 'Escape') return;
+        event.preventDefault();
+        onCancel();
+        restoreFocus();
+      }}
       onCancel={(event) => {
         event.preventDefault();
         onCancel();

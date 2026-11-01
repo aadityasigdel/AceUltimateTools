@@ -38,10 +38,52 @@ describe('local history', () => {
   });
 
   it('records metadata without file content', () => {
-    recordHistory({ type: 'tool-used', toolId: 'image-editor', label: 'Opened image-editor' });
+    const result = recordHistory({
+      type: 'conversion',
+      toolId: 'image-converter',
+      label: 'Converted 2 images',
+      status: 'partial',
+      metadata: { format: 'webp', inputCount: 3, outputCount: 2 },
+    });
     expect(readHistory()).toHaveLength(1);
-    expect(readHistory()[0].toolId).toBe('image-editor');
+    expect(result.entry.status).toBe('partial');
+    expect(readHistory()[0].toolId).toBe('image-converter');
+    expect(readHistory()[0].metadata).toEqual({ format: 'webp', inputCount: 3, outputCount: 2 });
     expect(readHistory()[0]).not.toHaveProperty('content');
+  });
+
+  it('reads legacy history without a status as completed', () => {
+    window.localStorage.setItem(
+      historyStorageKey(),
+      JSON.stringify([
+        {
+          id: 'legacy',
+          type: 'tool-used',
+          toolId: 'image-editor',
+          label: 'Opened Image Editor',
+          createdAt: '2026-10-31T12:00:00.000Z',
+        },
+      ]),
+    );
+    expect(readHistory()[0].status).toBe('completed');
+  });
+
+  it('rejects unsupported metadata values', () => {
+    window.localStorage.setItem(
+      historyStorageKey(),
+      JSON.stringify([
+        {
+          id: 'invalid-metadata',
+          type: 'conversion',
+          status: 'completed',
+          toolId: 'image-converter',
+          label: 'Converted images',
+          createdAt: '2026-10-31T12:00:00.000Z',
+          metadata: { fileName: { private: true } },
+        },
+      ]),
+    );
+    expect(readHistory()).toEqual([]);
   });
 
   it('clears stored history', () => {
