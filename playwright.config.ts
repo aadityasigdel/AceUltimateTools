@@ -11,13 +11,11 @@ export default defineConfig({
   projects: [
     { name: 'chromium', use: { ...devices['Desktop Chrome'] } },
     {
-      name: 'firefox-resource',
-      testMatch: '**/resource.spec.ts',
+      name: 'firefox',
       use: { ...devices['Desktop Firefox'] },
     },
     {
-      name: 'webkit-resource',
-      testMatch: '**/resource.spec.ts',
+      name: 'webkit',
       use: { ...devices['Desktop Safari'] },
     },
   ],
