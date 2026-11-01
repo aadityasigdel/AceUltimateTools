@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, Outlet, useBlocker, useLocation } from 'react-router-dom';
+import { Keyboard, Palette, Wrench } from 'lucide-react';
 import ConfirmDialog from '../core/components/ConfirmDialog';
 import { useKeyboardShortcuts } from '../hooks/useKeyboardShortcuts';
 import { recordHistory } from '../utils/history';
+import { getToolById } from '../tools/registry';
 import {
   applyThemePreference,
   isThemePreference,
@@ -44,6 +46,14 @@ export default function AppShell() {
   }, [themePreference]);
 
   useEffect(() => {
+    if (themePreference !== 'system') return;
+    const colorScheme = window.matchMedia('(prefers-color-scheme: dark)');
+    const updateSystemThemeColor = () => applyThemePreference('system');
+    colorScheme.addEventListener('change', updateSystemThemeColor);
+    return () => colorScheme.removeEventListener('change', updateSystemThemeColor);
+  }, [themePreference]);
+
+  useEffect(() => {
     const handleStorage = (event: StorageEvent) => {
       if (event.key !== themeStorageKey() && event.key !== null) return;
       const saved = readThemePreference();
@@ -61,7 +71,8 @@ export default function AppShell() {
     }
     if (lastRecordedPath.current === location.pathname) return;
     lastRecordedPath.current = location.pathname;
-    const result = recordHistory({ type: 'tool-used', toolId, label: `Opened ${toolId}` });
+    const toolName = getToolById(toolId)?.name ?? toolId;
+    const result = recordHistory({ type: 'tool-used', toolId, label: `Opened ${toolName}` });
     setHistoryStatus(result.error);
   }, [location.pathname]);
 
@@ -162,10 +173,12 @@ export default function AppShell() {
       </a>
       <header>
         <Link className="brand" to="/">
-          🧰 Ultimate Web Tools
+          <Wrench className="brand-mark" aria-hidden="true" size={18} />
+          Ultimate Web Tools
         </Link>
         <div className="header-controls">
           <label className="theme-control">
+            <Palette aria-hidden="true" size={17} />
             <span>Theme</span>
             <select
               aria-label="Color theme"
@@ -175,10 +188,20 @@ export default function AppShell() {
               <option value="system">System</option>
               <option value="light">Light</option>
               <option value="dark">Dark</option>
+              <option value="midnight">Midnight</option>
+              <option value="forest">Forest</option>
+              <option value="rose">Rose</option>
             </select>
           </label>
-          <button className="shortcut-trigger" type="button" onClick={openShortcuts}>
-            Shortcuts <kbd>Ctrl / ⌘ + K</kbd>
+          <button
+            className="shortcut-trigger"
+            type="button"
+            aria-label="Open keyboard shortcuts (Ctrl or Command plus K)"
+            onClick={openShortcuts}
+          >
+            <Keyboard aria-hidden="true" size={16} />
+            <span>Shortcuts</span>
+            <kbd>Ctrl / ⌘ + K</kbd>
           </button>
         </div>
       </header>

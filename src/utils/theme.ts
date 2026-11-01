@@ -1,4 +1,4 @@
-export type ThemePreference = 'system' | 'light' | 'dark';
+export type ThemePreference = 'system' | 'light' | 'dark' | 'midnight' | 'forest' | 'rose';
 
 export interface ThemePreferenceResult {
   preference: ThemePreference;
@@ -8,20 +8,27 @@ export interface ThemePreferenceResult {
 const STORAGE_KEY = 'ultimate-web-tools:theme';
 
 export function isThemePreference(value: unknown): value is ThemePreference {
-  return value === 'system' || value === 'light' || value === 'dark';
+  return (
+    value === 'system' ||
+    value === 'light' ||
+    value === 'dark' ||
+    value === 'midnight' ||
+    value === 'forest' ||
+    value === 'rose'
+  );
 }
 
 export function readThemePreference(): ThemePreferenceResult {
-  if (typeof window === 'undefined') return { preference: 'system', error: null };
+  if (typeof window === 'undefined') return { preference: 'midnight', error: null };
   try {
     const stored = window.localStorage.getItem(STORAGE_KEY);
-    if (stored === null) return { preference: 'system', error: null };
+    if (stored === null) return { preference: 'midnight', error: null };
     if (!isThemePreference(stored)) {
-      return { preference: 'system', error: 'Saved theme preference could not be loaded.' };
+      return { preference: 'midnight', error: 'Saved theme preference could not be loaded.' };
     }
     return { preference: stored, error: null };
   } catch {
-    return { preference: 'system', error: 'Theme preference could not be read on this device.' };
+    return { preference: 'midnight', error: 'Theme preference could not be read on this device.' };
   }
 }
 
@@ -38,7 +45,30 @@ export function writeThemePreference(preference: ThemePreference): boolean {
 export function applyThemePreference(preference: ThemePreference): void {
   if (typeof document === 'undefined') return;
   document.documentElement.dataset.theme = preference;
-  document.documentElement.style.colorScheme = preference === 'system' ? 'light dark' : preference;
+  document.documentElement.style.colorScheme =
+    preference === 'system'
+      ? 'light dark'
+      : preference === 'dark' || preference === 'midnight'
+        ? 'dark'
+        : 'light';
+  const systemIsDark =
+    preference === 'system' &&
+    typeof window !== 'undefined' &&
+    typeof window.matchMedia === 'function' &&
+    window.matchMedia('(prefers-color-scheme: dark)').matches;
+  const themeColor =
+    preference === 'forest'
+      ? '#f1f7f1'
+      : preference === 'rose'
+        ? '#fff7f9'
+        : preference === 'light' || (preference === 'system' && !systemIsDark)
+          ? '#f4f5fa'
+          : preference === 'midnight'
+            ? '#09070f'
+            : '#080a12';
+  document
+    .querySelector<HTMLMetaElement>('meta[name="theme-color"]')
+    ?.setAttribute('content', themeColor);
 }
 
 export function themeStorageKey(): string {

@@ -1,5 +1,10 @@
 import { beforeEach, describe, expect, it } from 'vitest';
-import { readThemePreference, themeStorageKey, writeThemePreference } from '../../src/utils/theme';
+import {
+  isThemePreference,
+  readThemePreference,
+  themeStorageKey,
+  writeThemePreference,
+} from '../../src/utils/theme';
 
 class MemoryStorage implements Storage {
   private values = new Map<string, string>();
@@ -31,17 +36,24 @@ describe('theme preference', () => {
     });
   });
 
-  it('defaults to system and persists valid choices', () => {
-    expect(readThemePreference()).toEqual({ preference: 'system', error: null });
-    expect(writeThemePreference('dark')).toBe(true);
-    expect(readThemePreference()).toEqual({ preference: 'dark', error: null });
+  it('defaults to midnight and persists valid choices', () => {
+    expect(readThemePreference()).toEqual({ preference: 'midnight', error: null });
+    expect(writeThemePreference('midnight')).toBe(true);
+    expect(readThemePreference()).toEqual({ preference: 'midnight', error: null });
     expect(themeStorageKey()).toContain('theme');
+  });
+
+  it('accepts each available theme and rejects unknown values', () => {
+    expect(['system', 'light', 'dark', 'midnight', 'forest', 'rose'].every(isThemePreference)).toBe(
+      true,
+    );
+    expect(isThemePreference('neon')).toBe(false);
   });
 
   it('reports invalid saved values', () => {
     window.localStorage.setItem(themeStorageKey(), 'neon');
     expect(readThemePreference()).toEqual({
-      preference: 'system',
+      preference: 'midnight',
       error: 'Saved theme preference could not be loaded.',
     });
   });

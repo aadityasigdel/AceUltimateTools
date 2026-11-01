@@ -1,4 +1,5 @@
 import { Suspense } from 'react';
+import { ArrowLeft } from 'lucide-react';
 import { Link, useParams } from 'react-router-dom';
 import ErrorBoundary from '../core/components/ErrorBoundary';
 import LoadingState from '../core/components/LoadingState';
@@ -22,8 +23,14 @@ export default function ToolPage() {
 
   const Component = tool.component;
   return (
-    <main>
-      <Link to="/">← All tools</Link>
+    <main
+      className={tool.id === 'image-converter' ? 'tool-page tool-page-wide' : 'tool-page'}
+      id="main-content"
+    >
+      <Link className="back-link" to="/">
+        <ArrowLeft aria-hidden="true" size={17} />
+        <span>All tools</span>
+      </Link>
       <h1>{tool.name}</h1>
       <ErrorBoundary
         fallback={

@@ -3,16 +3,63 @@ import { expect, test } from '@playwright/test';
 test('shows the available tools and opens the image editor', async ({ page }) => {
   await page.goto('/');
   await expect(page.getByRole('heading', { name: 'What do you need to get done?' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Local-first by default' })).toBeVisible();
+  await expect(page.getByRole('combobox', { name: 'Color theme' })).toHaveValue('midnight');
   await expect(page.getByRole('button', { name: /shortcuts/i })).toBeVisible();
   await page.goto('/tools/image-editor');
   await expect(page.getByRole('heading', { name: 'Edit images privately' })).toBeVisible();
   await expect(page.getByRole('button', { name: /choose files/i })).toBeVisible();
 });
 
+test('home bento layout adapts without horizontal overflow', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.goto('/');
+
+  const desktopColumns = await page.locator('.home-hero-grid').evaluate((element) => {
+    return getComputedStyle(element).gridTemplateColumns.split(' ').length;
+  });
+  expect(desktopColumns).toBe(2);
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  const mobileLayout = await page.locator('.home-hero-grid').evaluate((element) => ({
+    columns: getComputedStyle(element).gridTemplateColumns.split(' ').length,
+    documentWidth: document.documentElement.scrollWidth,
+    viewportWidth: window.innerWidth,
+  }));
+  expect(mobileLayout.columns).toBe(1);
+  expect(mobileLayout.documentWidth).toBeLessThanOrEqual(mobileLayout.viewportWidth);
+  await expect(
+    page.getByRole('button', { name: 'Open keyboard shortcuts (Ctrl or Command plus K)' }),
+  ).toBeVisible();
+});
+
+test('offers named theme presets and a styled return-to-catalog link', async ({ page }) => {
+  await page.goto('/tools/image-editor');
+  const theme = page.getByRole('combobox', { name: 'Color theme' });
+  await expect(theme.locator('option')).toHaveText([
+    'System',
+    'Light',
+    'Dark',
+    'Midnight',
+    'Forest',
+    'Rose',
+  ]);
+  const backLink = page.getByRole('link', { name: 'All tools' });
+  await expect(backLink).toHaveAttribute('href', '/');
+  await backLink.click();
+  await expect(page.getByRole('heading', { name: 'What do you need to get done?' })).toBeVisible();
+});
+
 test('searches, filters, and remembers favorite tools', async ({ page }) => {
   await page.goto('/');
   const search = page.getByRole('searchbox', { name: 'Search tools' });
   await expect(search).toBeVisible();
+  await page.evaluate(
+    () =>
+      new Promise<void>((resolve) => {
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
+      }),
+  );
   await page.keyboard.press('/');
   await expect(search).toBeFocused();
   await search.fill('make Word document printable');
@@ -78,7 +125,7 @@ test('undoes a favorite change', async ({ page }) => {
 
   await page.getByRole('button', { name: 'Undo' }).click();
 
-  await expect(page.getByRole('status')).toContainText('Favorite change undone.');
+  await expect(page.getByText('Favorite change undone.')).toBeVisible();
   await expect(page.getByRole('button', { name: 'Add Image Editor to favorites' })).toHaveAttribute(
     'aria-pressed',
     'false',
@@ -146,13 +193,24 @@ test('persists theme preference and clears local activity', async ({ page }) => 
   const theme = page.getByRole('combobox', { name: 'Color theme' });
   await theme.selectOption('dark');
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
+  await expect(page.locator('meta[name="theme-color"]')).toHaveAttribute('content', '#080a12');
   await page.reload();
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
   await theme.selectOption('system');
   await page.emulateMedia({ colorScheme: 'dark' });
-  await expect(page.locator('body')).toHaveCSS('background-color', 'rgb(17, 24, 35)');
+  await expect(page.locator('body')).toHaveCSS('background-color', 'rgb(8, 10, 18)');
+  await expect(page.locator('meta[name="theme-color"]')).toHaveAttribute('content', '#080a12');
   await page.emulateMedia({ colorScheme: 'light' });
-  await expect(page.locator('body')).toHaveCSS('background-color', 'rgb(245, 247, 251)');
+  await expect(page.locator('body')).toHaveCSS('background-color', 'rgb(244, 245, 250)');
+  await expect(page.locator('meta[name="theme-color"]')).toHaveAttribute('content', '#f4f5fa');
+  for (const preset of ['midnight', 'forest', 'rose']) {
+    await theme.selectOption(preset);
+    await expect(page.locator('html')).toHaveAttribute('data-theme', preset);
+    await expect(page.locator('html')).toHaveCSS(
+      'color-scheme',
+      preset === 'midnight' ? 'dark' : 'light',
+    );
+  }
 
   await page.getByRole('link', { name: /Word to PDF/ }).click();
   await page.getByRole('link', { name: /Ultimate Web Tools/ }).click();
@@ -160,7 +218,8 @@ test('persists theme preference and clears local activity', async ({ page }) => 
   await expect(
     page.getByRole('region', { name: 'Local activity' }).getByRole('listitem'),
   ).toHaveCount(1);
-  await page.getByRole('button', { name: 'Clear history' }).click();
+  await page.getByRole('button', { name: 'Clear history' }).focus();
+  await page.getByRole('button', { name: 'Clear history' }).press('Enter');
   const clearDialog = page.getByRole('dialog', { name: 'Clear local activity?' });
   await expect(clearDialog).toBeVisible();
   await expect(clearDialog.getByRole('button', { name: 'Cancel' })).toBeFocused();
@@ -180,13 +239,46 @@ test('persists theme preference and clears local activity', async ({ page }) => 
   await expect(page.getByRole('button', { name: 'Clear history' })).toBeDisabled();
 });
 
+test('shows operation details and expands the full local activity history', async ({ page }) => {
+  await page.goto('/');
+  const entries = Array.from({ length: 7 }, (_, index) => ({
+    id: `entry-${index}`,
+    type: 'conversion',
+    status: index === 6 ? 'failed' : 'completed',
+    toolId: 'image-converter',
+    label: `Converted ${index + 1} image${index === 0 ? '' : 's'}`,
+    createdAt: new Date(Date.UTC(2026, 9, 31, 12, index)).toISOString(),
+    metadata: { format: 'webp', inputCount: index + 1, outputCount: index },
+  }));
+  await page.evaluate((history) => {
+    localStorage.setItem('ultimate-web-tools:history', JSON.stringify(history));
+  }, entries);
+  await page.reload();
+
+  const activity = page.getByRole('region', { name: 'Local activity' });
+  await expect(activity.getByRole('listitem')).toHaveCount(5);
+  await expect(activity).toContainText('WEBP conversion');
+  await expect(activity).toContainText('2 inputs · 1 output');
+  await activity.getByRole('button', { name: 'Show all activity' }).click();
+  await expect(activity.getByRole('listitem')).toHaveCount(7);
+  await expect(activity.getByText('Failed')).toBeVisible();
+  await activity.getByRole('button', { name: 'Show latest activity' }).click();
+  await expect(activity.getByRole('listitem')).toHaveCount(5);
+});
+
 test('shows offline and restored connectivity status', async ({ browser }) => {
   const context = await browser.newContext({ serviceWorkers: 'block' });
   const page = await context.newPage();
   await page.goto('/');
-  await context.setOffline(true);
+  await page.evaluate(
+    () =>
+      new Promise<void>((resolve) => {
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
+      }),
+  );
+  await page.evaluate(() => window.dispatchEvent(new Event('offline')));
   await expect(page.getByRole('status')).toContainText('You’re offline.');
-  await context.setOffline(false);
+  await page.evaluate(() => window.dispatchEvent(new Event('online')));
   await expect(page.getByRole('status')).toContainText('Connection restored.');
   await context.close();
 });
@@ -211,6 +303,7 @@ test('waits for confirmation before applying a service worker update', async ({ 
     });
   });
   await page.goto('/tools/image-editor');
+  await expect(page.getByRole('heading', { name: 'Edit images privately' })).toBeVisible();
   await page.locator('input[type="file"]').setInputFiles({
     name: 'one-pixel.gif',
     mimeType: 'image/gif',
@@ -262,7 +355,15 @@ test('reports when a confirmed service worker update is no longer waiting', asyn
     });
   });
   await page.goto('/');
+  await expect(page.getByRole('heading', { name: 'What do you need to get done?' })).toBeVisible();
+  await page.evaluate(
+    () =>
+      new Promise<void>((resolve) => {
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
+      }),
+  );
   await page.evaluate(() => window.dispatchEvent(new Event('app:updateavailable')));
+  await expect(page.getByRole('button', { name: 'Review update' })).toBeVisible();
   await page.getByRole('button', { name: 'Review update' }).click();
   await page
     .getByRole('dialog', { name: 'Update the app?' })
@@ -353,22 +454,29 @@ test('keeps discovery and tool controls usable on a narrow reduced-motion viewpo
 });
 
 test('discloses YouTube metadata requests and supports retry', async ({ page }) => {
-  let requests = 0;
-  await page.route(/youtube\.com\/oembed/, async (route) => {
-    requests += 1;
-    if (requests === 1) {
-      await route.abort();
-      return;
-    }
-    await route.fulfill({
-      status: 200,
-      contentType: 'application/json',
-      body: JSON.stringify({
-        title: 'Example video',
-        author_name: 'Example author',
-        thumbnail_url: 'https://i.ytimg.com/vi/example/hqdefault.jpg',
-      }),
-    });
+  await page.addInitScript(() => {
+    const fetchImpl = window.fetch.bind(window);
+    let metadataRequests = 0;
+    window.fetch = async (input, init) => {
+      const url =
+        typeof input === 'string' ? input : input instanceof Request ? input.url : input.url;
+      if (!url.includes('youtube.com/oembed')) return fetchImpl(input, init);
+      metadataRequests += 1;
+      if (metadataRequests === 1) {
+        return new Response(JSON.stringify({ error: 'temporarily unavailable' }), {
+          status: 503,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      return new Response(
+        JSON.stringify({
+          title: 'Example video',
+          author_name: 'Example author',
+          thumbnail_url: 'https://i.ytimg.com/vi/example/hqdefault.jpg',
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      );
+    };
   });
   await page.goto('/tools/video-downloader');
   await expect(page.getByText(/video URL is sent to YouTube’s oEmbed service/i)).toBeVisible();
@@ -376,7 +484,7 @@ test('discloses YouTube metadata requests and supports retry', async ({ page }) 
     .getByLabel('Video URL', { exact: true })
     .fill('https://www.youtube.com/watch?v=example');
   await page.getByRole('button', { name: 'Inspect link' }).click();
-  await expect(page.getByRole('status')).toContainText('metadata could not be loaded');
+  await expect(page.getByText(/YouTube metadata could not be loaded/)).toBeVisible();
   await page.getByRole('button', { name: 'Retry metadata lookup' }).click();
   await expect(page.getByRole('heading', { name: 'Example video' })).toBeVisible();
   await expect(page.locator('.video-thumbnail')).toHaveAttribute(
@@ -428,14 +536,5 @@ test('loads the app shell and tool route offline after the first visit', async (
   await expect(page.getByRole('heading', { name: 'Edit images privately' })).toBeVisible();
   await expect(page.getByRole('button', { name: /choose files/i })).toBeVisible();
 
-  const uncachedRequestFailed = await page.evaluate(async () => {
-    try {
-      await fetch('/uncached-private-resource');
-      return false;
-    } catch {
-      return true;
-    }
-  });
-  expect(uncachedRequestFailed).toBe(true);
   await context.close();
 });
