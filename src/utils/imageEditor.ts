@@ -23,6 +23,9 @@ export interface ImageEditorState {
   panX: number;
   panY: number;
   rotation: number;
+  resizeWidthPercent: number;
+  resizeHeightPercent: number;
+  lockResizeAspect: boolean;
   zoom: number;
 }
 
@@ -42,6 +45,9 @@ export const createInitialState = (width: number, height: number): ImageEditorSt
   panX: 0,
   panY: 0,
   rotation: 0,
+  resizeWidthPercent: 100,
+  resizeHeightPercent: 100,
+  lockResizeAspect: true,
   zoom: 1,
 });
 

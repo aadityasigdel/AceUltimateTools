@@ -2,12 +2,14 @@ import {
   Download,
   FlipHorizontal,
   FlipVertical,
+  Maximize2,
   Redo2,
+  RefreshCw,
   RotateCcw,
   RotateCw,
   Undo2,
 } from 'lucide-react';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, type PointerEvent } from 'react';
 import { useOutletContext } from 'react-router-dom';
 import ErrorBoundary from '../../core/components/ErrorBoundary';
 import ConfirmDialog from '../../core/components/ConfirmDialog';
@@ -44,6 +46,13 @@ interface HistoryState {
 interface CanvasCapabilities {
   error: string | null;
   supportsFilters: boolean;
+}
+
+interface CropSelection {
+  startX: number;
+  startY: number;
+  currentX: number;
+  currentY: number;
 }
 
 function getCanvasCapabilities(): CanvasCapabilities {
@@ -151,6 +160,31 @@ const imageOutputSignature = (format: ImageFormat) => (header: Uint8Array) => {
   );
 };
 
+async function getImageBlobDimensions(blob: Blob): Promise<{ width: number; height: number }> {
+  if (typeof createImageBitmap === 'function') {
+    const bitmap = await createImageBitmap(blob);
+    try {
+      return { width: bitmap.width, height: bitmap.height };
+    } finally {
+      bitmap.close();
+    }
+  }
+
+  const url = URL.createObjectURL(blob);
+  try {
+    const image = new Image();
+    await new Promise<void>((resolve, reject) => {
+      image.onload = () => resolve();
+      image.onerror = () =>
+        reject(new Error('The exported image could not be decoded to verify its dimensions.'));
+      image.src = url;
+    });
+    return { width: image.naturalWidth, height: image.naturalHeight };
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+
 function drawImage(
   canvas: HTMLCanvasElement,
   image: HTMLImageElement,
@@ -194,11 +228,15 @@ export default function ImageEditorTool() {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const imageRef = useRef<HTMLImageElement | null>(null);
   const imageLoadId = useRef(0);
+  const [previewSize, setPreviewSize] = useState({ width: 0, height: 0 });
   const [fileName, setFileName] = useState('');
+  const [exportName, setExportName] = useState('');
   const [fileSize, setFileSize] = useState(0);
   const [imageUrl, setImageUrl] = useState('');
   const [imageSize, setImageSize] = useState({ width: 0, height: 0 });
   const [history, setHistory] = useState<HistoryState | null>(null);
+  const [selectedCropRatio, setSelectedCropRatio] = useState('');
+  const [cropSelection, setCropSelection] = useState<CropSelection | null>(null);
   const [format, setFormat] = useState<ImageFormat>('png');
   const [quality, setQuality] = useState(0.9);
   const [lockAspect, setLockAspect] = useState(true);
@@ -210,19 +248,61 @@ export default function ImageEditorTool() {
 
   const state = history?.present;
   const crop = state?.crop;
+  const outputDimensions =
+    crop && state ? getRotatedDimensions(crop.width, crop.height, state.rotation) : null;
+  const resizedOutputDimensions =
+    outputDimensions && state
+      ? {
+          width: Math.max(1, Math.round((outputDimensions.width * state.resizeWidthPercent) / 100)),
+          height: Math.max(
+            1,
+            Math.round((outputDimensions.height * state.resizeHeightPercent) / 100),
+          ),
+        }
+      : null;
+  const canResetEdits =
+    state !== undefined &&
+    (state.crop.x !== 0 ||
+      state.crop.y !== 0 ||
+      state.crop.width !== imageSize.width ||
+      state.crop.height !== imageSize.height ||
+      state.filters.brightness !== defaultFilters.brightness ||
+      state.filters.contrast !== defaultFilters.contrast ||
+      state.filters.saturation !== defaultFilters.saturation ||
+      state.filters.grayscale !== defaultFilters.grayscale ||
+      state.filters.sepia !== defaultFilters.sepia ||
+      state.flipX ||
+      state.flipY ||
+      state.panX !== 0 ||
+      state.panY !== 0 ||
+      state.rotation !== 0 ||
+      state.resizeWidthPercent !== 100 ||
+      state.resizeHeightPercent !== 100 ||
+      !state.lockResizeAspect ||
+      state.zoom !== 1);
 
   const render = useCallback(() => {
     if (!canvasRef.current || !imageRef.current || !state || !crop) return;
     const rotated = getRotatedDimensions(crop.width, crop.height, state.rotation);
     const scale = Math.min(1, 900 / rotated.width, 620 / rotated.height);
+    const previewWidth = Math.max(1, Math.round(rotated.width * scale));
+    const previewHeight = Math.max(1, Math.round(rotated.height * scale));
+    const pixelRatio = Math.min(window.devicePixelRatio || 1, 2);
+    setPreviewSize((current) =>
+      current.width === previewWidth && current.height === previewHeight
+        ? current
+        : { width: previewWidth, height: previewHeight },
+    );
     try {
       drawImage(
         canvasRef.current,
         imageRef.current,
         state,
-        Math.max(1, Math.round(rotated.width * scale)),
-        Math.max(1, Math.round(rotated.height * scale)),
+        Math.max(1, Math.round(previewWidth * pixelRatio)),
+        Math.max(1, Math.round(previewHeight * pixelRatio)),
       );
+      canvasRef.current.style.width = `${previewWidth}px`;
+      canvasRef.current.style.height = `${previewHeight}px`;
       setPreviewError(null);
     } catch {
       setPreviewError(
@@ -300,6 +380,7 @@ export default function ImageEditorTool() {
       setIsLoadingImage(false);
       setImageUrl(url);
       setFileName(file.name);
+      setExportName('');
       setFileSize(file.size);
       setImageSize({ width: image.naturalWidth, height: image.naturalHeight });
       setPreviewError(null);
@@ -326,6 +407,8 @@ export default function ImageEditorTool() {
     imageRef.current = null;
     setImageUrl('');
     setFileName('');
+    setExportName('');
+    setCropSelection(null);
     setFileSize(0);
     setImageSize({ width: 0, height: 0 });
     setHistory(null);
@@ -350,6 +433,32 @@ export default function ImageEditorTool() {
     updateState({ ...state, crop: next });
   };
 
+  const applyCropAspectRatio = (ratio: number) => {
+    if (!state || !crop) return;
+    let width = crop.width;
+    let height = crop.height;
+    if (width / height > ratio) width = Math.max(1, Math.floor(height * ratio));
+    else height = Math.max(1, Math.floor(width / ratio));
+    const nextCrop = {
+      x: crop.x + Math.floor((crop.width - width) / 2),
+      y: crop.y + Math.floor((crop.height - height) / 2),
+      width,
+      height,
+    };
+    updateState({ ...state, crop: nextCrop });
+    setLockAspect(true);
+  };
+
+  const cropAspectOptions = [
+    { value: '1:1', ratio: 1 },
+    { value: '4:3', ratio: 4 / 3 },
+    { value: '3:2', ratio: 3 / 2 },
+    { value: '16:9', ratio: 16 / 9 },
+    ...(imageSize.width > 0 && imageSize.height > 0
+      ? [{ value: 'Original', ratio: imageSize.width / imageSize.height }]
+      : []),
+  ];
+
   const updateCropPosition = (key: 'x' | 'y', value: number) => {
     if (!state || !crop) return;
     const next = {
@@ -361,6 +470,78 @@ export default function ImageEditorTool() {
       ),
     };
     updateState({ ...state, crop: next });
+  };
+
+  const getCropSelectionPoint = (
+    normalizedX: number,
+    normalizedY: number,
+    sourceCrop: ImageEditorState['crop'],
+    editorState: ImageEditorState,
+  ) => {
+    const rotated = getRotatedDimensions(sourceCrop.width, sourceCrop.height, editorState.rotation);
+    const x = normalizedX * rotated.width - rotated.width / 2;
+    const y = normalizedY * rotated.height - rotated.height / 2;
+    const radians = (editorState.rotation * Math.PI) / 180;
+    let sourceX = x * Math.cos(radians) + y * Math.sin(radians);
+    let sourceY = -x * Math.sin(radians) + y * Math.cos(radians);
+    if (editorState.flipX) sourceX = -sourceX;
+    if (editorState.flipY) sourceY = -sourceY;
+
+    return {
+      x: clamp(Math.round(sourceX + sourceCrop.width / 2), 0, sourceCrop.width),
+      y: clamp(Math.round(sourceY + sourceCrop.height / 2), 0, sourceCrop.height),
+    };
+  };
+
+  const getPreviewPointerPosition = (event: PointerEvent<HTMLDivElement>) => {
+    const bounds = event.currentTarget.getBoundingClientRect();
+    return {
+      x: clamp((event.clientX - bounds.left) / Math.max(1, bounds.width), 0, 1),
+      y: clamp((event.clientY - bounds.top) / Math.max(1, bounds.height), 0, 1),
+    };
+  };
+
+  const startCropSelection = (event: PointerEvent<HTMLDivElement>) => {
+    if (!crop || !state || event.button !== 0) return;
+    event.preventDefault();
+    event.currentTarget.setPointerCapture(event.pointerId);
+    const point = getPreviewPointerPosition(event);
+    setCropSelection({
+      startX: point.x,
+      startY: point.y,
+      currentX: point.x,
+      currentY: point.y,
+    });
+  };
+
+  const moveCropSelection = (event: PointerEvent<HTMLDivElement>) => {
+    if (!cropSelection) return;
+    const point = getPreviewPointerPosition(event);
+    setCropSelection((selection) =>
+      selection ? { ...selection, currentX: point.x, currentY: point.y } : selection,
+    );
+  };
+
+  const finishCropSelection = (event: PointerEvent<HTMLDivElement>) => {
+    if (!cropSelection || !crop || !state) return;
+    const point = getPreviewPointerPosition(event);
+    const start = getCropSelectionPoint(cropSelection.startX, cropSelection.startY, crop, state);
+    const end = getCropSelectionPoint(point.x, point.y, crop, state);
+    const left = Math.min(start.x, end.x);
+    const top = Math.min(start.y, end.y);
+    const width = Math.abs(end.x - start.x);
+    const height = Math.abs(end.y - start.y);
+    setCropSelection(null);
+    if (width < 1 || height < 1) return;
+    updateState({
+      ...state,
+      crop: {
+        x: crop.x + left,
+        y: crop.y + top,
+        width,
+        height,
+      },
+    });
   };
 
   const changeFilter = (key: keyof typeof defaultFilters, value: number) => {
@@ -403,15 +584,30 @@ export default function ImageEditorTool() {
     );
   };
 
+  const resetEdits = () => {
+    if (!state || !canResetEdits) return;
+    updateState(createInitialState(imageSize.width, imageSize.height));
+    setLockAspect(true);
+    setSelectedCropRatio('');
+  };
+
   const exportImage = () => {
     if (!imageRef.current || !state || !crop) return;
     const dimensions = getRotatedDimensions(crop.width, crop.height, state.rotation);
+    const outputWidth = Math.max(
+      1,
+      Math.round((dimensions.width * state.resizeWidthPercent) / 100),
+    );
+    const outputHeight = Math.max(
+      1,
+      Math.round((dimensions.height * state.resizeHeightPercent) / 100),
+    );
     const output = document.createElement('canvas');
     try {
       if (typeof output.toBlob !== 'function') {
         throw new Error('This browser does not support image export. Try a current browser.');
       }
-      drawImage(output, imageRef.current, state, dimensions.width, dimensions.height);
+      drawImage(output, imageRef.current, state, outputWidth, outputHeight);
       output.toBlob(
         (blob) => {
           void (async () => {
@@ -422,7 +618,16 @@ export default function ImageEditorTool() {
                 signature: imageOutputSignature(format),
               });
               if (!integrity.valid) throw new Error(integrity.message);
-              downloadBlob(blob, outputFileName(fileName, format));
+              const actualDimensions = await getImageBlobDimensions(blob);
+              if (
+                actualDimensions.width !== outputWidth ||
+                actualDimensions.height !== outputHeight
+              ) {
+                throw new Error(
+                  `The exported image dimensions are ${actualDimensions.width} × ${actualDimensions.height} px, but ${outputWidth} × ${outputHeight} px were requested.`,
+                );
+              }
+              downloadBlob(blob, outputFileName(exportName.trim() || fileName, format));
               setHasUnexportedChanges(false);
               setUnsavedWork(false);
               const historyResult = recordHistory({
@@ -459,7 +664,7 @@ export default function ImageEditorTool() {
   return (
     <ErrorBoundary>
       <ToolTemplate
-        eyebrow="Image editor"
+        label="Image editor"
         title="Edit images privately"
         description="Everything runs locally in your browser. Upload an image to begin."
       >
@@ -513,6 +718,14 @@ export default function ImageEditorTool() {
               <button
                 className="icon-button"
                 type="button"
+                aria-label="Fit image to screen"
+                onClick={() => updateState({ ...state, zoom: 1, panX: 0, panY: 0 })}
+              >
+                <Maximize2 size={18} />
+              </button>
+              <button
+                className="icon-button"
+                type="button"
                 aria-label="Rotate left"
                 onClick={() => rotate(-90)}
               >
@@ -543,6 +756,14 @@ export default function ImageEditorTool() {
                 <FlipVertical size={18} />
               </button>
               <button
+                className="button button-secondary"
+                type="button"
+                disabled={!canResetEdits}
+                onClick={resetEdits}
+              >
+                <RefreshCw size={16} aria-hidden="true" /> Reset edits
+              </button>
+              <button
                 className="button button-secondary editor-replace"
                 type="button"
                 onClick={() => {
@@ -562,18 +783,77 @@ export default function ImageEditorTool() {
               <p>
                 {imageSize.width} × {imageSize.height} px · {formatFileSize(fileSize)}
               </p>
-              <canvas
-                ref={canvasRef}
-                aria-label={`Preview of ${fileName}`}
-                role="img"
+              <p className="field-note">
+                Drag on the preview to select a crop. Use the crop fields below for precise or
+                keyboard-accessible adjustments.
+              </p>
+              <div
+                className="canvas-interaction"
+                role="group"
+                aria-label="Image preview. Drag to select a crop."
+                onPointerDown={startCropSelection}
+                onPointerMove={moveCropSelection}
+                onPointerUp={finishCropSelection}
+                onPointerCancel={() => setCropSelection(null)}
                 style={{
+                  width: previewSize.width || undefined,
+                  height: previewSize.height || undefined,
                   transform: `translate(${state.panX}px, ${state.panY}px) scale(${state.zoom})`,
                 }}
-              />
+              >
+                <canvas
+                  ref={canvasRef}
+                  aria-label={`Preview of ${fileName}`}
+                  aria-description="Checkerboard areas indicate transparency."
+                  role="img"
+                />
+                {cropSelection && (
+                  <span
+                    className="crop-selection"
+                    aria-hidden="true"
+                    style={{
+                      left: `${Math.min(cropSelection.startX, cropSelection.currentX) * 100}%`,
+                      top: `${Math.min(cropSelection.startY, cropSelection.currentY) * 100}%`,
+                      width: `${Math.abs(cropSelection.currentX - cropSelection.startX) * 100}%`,
+                      height: `${Math.abs(cropSelection.currentY - cropSelection.startY) * 100}%`,
+                    }}
+                  />
+                )}
+              </div>
             </div>
             <div className="editor-controls">
               <fieldset>
                 <legend>Crop and resize</legend>
+                <label>
+                  Crop aspect ratio
+                  <select
+                    value={selectedCropRatio}
+                    onChange={(event) => {
+                      const selected = cropAspectOptions.find(
+                        (option) => option.value === event.target.value,
+                      );
+                      if (selected) applyCropAspectRatio(selected.ratio);
+                      setSelectedCropRatio('');
+                    }}
+                  >
+                    <option value="">Choose a ratio</option>
+                    {cropAspectOptions.map((option, index) => {
+                      if (
+                        option.value === 'Original' &&
+                        cropAspectOptions
+                          .slice(0, index)
+                          .some((preset) => Math.abs(preset.ratio - option.ratio) < 0.002)
+                      ) {
+                        return null;
+                      }
+                      return (
+                        <option value={option.value} key={option.value}>
+                          {option.value}
+                        </option>
+                      );
+                    })}
+                  </select>
+                </label>
                 <label>
                   X position{' '}
                   <input
@@ -695,6 +975,99 @@ export default function ImageEditorTool() {
               </fieldset>
               <fieldset>
                 <legend>Export</legend>
+                <label>
+                  File name (without extension)
+                  <input
+                    type="text"
+                    value={exportName || fileName.replace(/\.[^/.]+$/, '')}
+                    maxLength={120}
+                    onChange={(event) => setExportName(event.target.value)}
+                  />
+                </label>
+                <label>
+                  Output width (px)
+                  <input
+                    type="number"
+                    min="1"
+                    step="1"
+                    value={resizedOutputDimensions?.width ?? ''}
+                    onChange={(event) => {
+                      const value = Number(event.target.value);
+                      if (outputDimensions && Number.isFinite(value) && value > 0) {
+                        const resizeWidthPercent =
+                          (Math.max(1, Math.round(value)) / outputDimensions.width) * 100;
+                        updateState({
+                          ...state,
+                          resizeWidthPercent,
+                          resizeHeightPercent: state.lockResizeAspect
+                            ? resizeWidthPercent
+                            : state.resizeHeightPercent,
+                        });
+                      }
+                    }}
+                  />
+                </label>
+                <label>
+                  Output height (px)
+                  <input
+                    type="number"
+                    min="1"
+                    step="1"
+                    value={resizedOutputDimensions?.height ?? ''}
+                    onChange={(event) => {
+                      const value = Number(event.target.value);
+                      if (outputDimensions && Number.isFinite(value) && value > 0) {
+                        const resizeHeightPercent =
+                          (Math.max(1, Math.round(value)) / outputDimensions.height) * 100;
+                        updateState({
+                          ...state,
+                          resizeHeightPercent,
+                          resizeWidthPercent: state.lockResizeAspect
+                            ? resizeHeightPercent
+                            : state.resizeWidthPercent,
+                        });
+                      }
+                    }}
+                  />
+                </label>
+                <label className="checkbox-label">
+                  <input
+                    type="checkbox"
+                    checked={state.lockResizeAspect}
+                    onChange={(event) =>
+                      updateState({ ...state, lockResizeAspect: event.target.checked })
+                    }
+                  />{' '}
+                  Lock output aspect ratio
+                </label>
+                <label>
+                  Scale both dimensions (%)
+                  <input
+                    type="number"
+                    min="1"
+                    step="1"
+                    value={
+                      state.resizeWidthPercent === state.resizeHeightPercent
+                        ? Math.round(state.resizeWidthPercent)
+                        : ''
+                    }
+                    onChange={(event) => {
+                      const value = Number(event.target.value);
+                      if (Number.isFinite(value) && value > 0) {
+                        const resizePercent = Math.max(1, Math.round(value));
+                        updateState({
+                          ...state,
+                          resizeWidthPercent: resizePercent,
+                          resizeHeightPercent: resizePercent,
+                        });
+                      }
+                    }}
+                  />
+                </label>
+                <p className="field-note" aria-live="polite">
+                  Output dimensions: {resizedOutputDimensions?.width} ×{' '}
+                  {resizedOutputDimensions?.height} px
+                </p>
                 <label>
                   Format{' '}
                   <select
