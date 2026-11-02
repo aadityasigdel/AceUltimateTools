@@ -10,6 +10,8 @@ import {
   type DownloadProgress,
 } from '../../utils/directVideo';
 import { buildHelperDownloadUrl, checkHelper } from '../../utils/videoHelper';
+import { assessUrlSafety } from '../../utils/urlSafety';
+import UrlSafetySummary from './UrlSafetySummary';
 
 type Status = 'idle' | 'downloading' | 'done' | 'error' | 'cancelled';
 
@@ -46,6 +48,7 @@ export default function DirectVideoDownloader() {
   );
 
   const isDownloading = status === 'downloading';
+  const safetyAssessment = value.trim() ? assessUrlSafety(value) : null;
 
   const startDownload = async () => {
     controllerRef.current?.abort();
@@ -185,6 +188,7 @@ export default function DirectVideoDownloader() {
             </button>
           )}
         </div>
+        {safetyAssessment && <UrlSafetySummary assessment={safetyAssessment} />}
 
         {isDownloading && (
           <div role="status" aria-live="polite">

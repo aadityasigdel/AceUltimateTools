@@ -6,12 +6,9 @@ import ToolTemplate from '../../core/components/ToolTemplate';
 import DirectVideoDownloader from './DirectVideoDownloader';
 import { useToast } from '../../core/hooks/useToast';
 import { recordHistory } from '../../utils/history';
-import {
-  fetchOfficialMetadata,
-  parseVideoUrl,
-  type ParsedVideoUrl,
-  type VideoMetadata,
-} from '../../utils/videoParser';
+import { parseVideoUrl, type ParsedVideoUrl } from '../../utils/videoParser';
+import { assessUrlSafety, type UrlSafetyAssessment } from '../../utils/urlSafety';
+import UrlSafetySummary from './UrlSafetySummary';
 
 const platformNames: Record<ParsedVideoUrl['platform'], string> = {
   youtube: 'YouTube',
@@ -22,59 +19,27 @@ const platformNames: Record<ParsedVideoUrl['platform'], string> = {
 export default function VideoDownloaderTool() {
   const [value, setValue] = useState('');
   const [parsed, setParsed] = useState<ParsedVideoUrl | null>(null);
-  const [metadata, setMetadata] = useState<VideoMetadata | null>(null);
-  const [isLoading, setIsLoading] = useState(false);
-  const [metadataError, setMetadataError] = useState<string | null>(null);
-  const [canRetryMetadata, setCanRetryMetadata] = useState(false);
   const [urlError, setUrlError] = useState<string | null>(null);
+  const [safetyAssessment, setSafetyAssessment] = useState<UrlSafetyAssessment | null>(null);
   const { showToast, toasts, dismiss } = useToast();
 
-  const loadMetadata = async (result: ParsedVideoUrl) => {
-    if (result.platform !== 'youtube') {
-      setMetadata(null);
-      setMetadataError(null);
-      return;
-    }
-    setIsLoading(true);
-    setMetadataError(null);
-    setCanRetryMetadata(false);
-    try {
-      const officialMetadata = await fetchOfficialMetadata(result);
-      if (!officialMetadata) {
-        setMetadataError('YouTube did not provide public metadata for this link.');
-        return;
-      }
-      setMetadata(officialMetadata);
-    } catch {
-      setCanRetryMetadata(true);
-      setMetadataError(
-        navigator.onLine
-          ? 'YouTube metadata could not be loaded. The URL was validated, but no media was downloaded.'
-          : 'You’re offline. Reconnect and retry metadata lookup; local URL validation is still available.',
-      );
-    } finally {
-      setIsLoading(false);
-    }
-  };
-
-  const inspect = async () => {
+  const inspect = () => {
+    const assessment = assessUrlSafety(value);
     const result = parseVideoUrl(value);
-    setMetadata(null);
-    setMetadataError(null);
-    setCanRetryMetadata(false);
     setUrlError(null);
+    setSafetyAssessment(assessment);
     setParsed(result);
-    if (!result) {
-      setUrlError('Enter a valid YouTube, TikTok, or Instagram video URL.');
+    if (!assessment) {
+      setUrlError('Enter an absolute website or video link beginning with http:// or https://.');
       return;
     }
+    if (!result) return;
     const historyResult = recordHistory({
       type: 'tool-used',
       toolId: 'video-downloader',
       label: `Inspected ${platformNames[result.platform]} link`,
     });
     if (historyResult.error) showToast(historyResult.error, 'error');
-    await loadMetadata(result);
   };
 
   const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
@@ -86,34 +51,27 @@ export default function VideoDownloaderTool() {
     <ErrorBoundary>
       <ToolTemplate
         label="Authorized media workflow"
-        title="Inspect a video link"
-        description="Validate supported links and continue through the platform’s own sharing or download permissions. This tool does not bypass access controls or remove watermarks."
+        title="Inspect a link"
+        description="Check website and video links for local warning signs, then use official sharing or download permissions for media you own or may access. This tool does not bypass access controls or remove watermarks."
       >
-        <form className="video-inspector" onSubmit={handleSubmit} noValidate aria-busy={isLoading}>
-          <label htmlFor="video-url">Video URL</label>
+        <form className="video-inspector" onSubmit={handleSubmit} noValidate>
+          <label htmlFor="video-url">Website or video URL</label>
           <div className="video-url-row">
             <input
               id="video-url"
               value={value}
-              disabled={isLoading}
               aria-invalid={urlError ? 'true' : undefined}
               aria-describedby={urlError ? 'video-url-error' : undefined}
               onChange={(event) => {
                 setValue(event.target.value);
                 setParsed(null);
-                setMetadata(null);
-                setMetadataError(null);
-                setCanRetryMetadata(false);
+                setSafetyAssessment(null);
                 setUrlError(null);
               }}
-              placeholder="https://www.youtube.com/watch?v=..."
+              placeholder="https://www.roblox.com/ or a supported video link"
             />
-            <button
-              className="button button-primary"
-              type="submit"
-              disabled={isLoading || value.trim() === ''}
-            >
-              <Search size={16} aria-hidden="true" /> {isLoading ? 'Inspecting…' : 'Inspect link'}
+            <button className="button button-primary" type="submit" disabled={value.trim() === ''}>
+              <Search size={16} aria-hidden="true" /> Inspect link
             </button>
           </div>
           {urlError && (
@@ -121,46 +79,18 @@ export default function VideoDownloaderTool() {
               {urlError}
             </p>
           )}
-          {isLoading && (
-            <p className="sr-only" role="status">
-              Looking up public YouTube metadata.
-            </p>
-          )}
+          {safetyAssessment && <UrlSafetySummary assessment={safetyAssessment} announce />}
           {parsed && (
             <section className="video-result" aria-live="polite">
-              {metadata?.thumbnailUrl && (
-                <img
-                  src={metadata.thumbnailUrl}
-                  alt=""
-                  className="video-thumbnail"
-                  referrerPolicy="no-referrer"
-                />
-              )}
               <div>
                 <p className="eyebrow">
                   {platformNames[parsed.platform]} · {parsed.kind}
                 </p>
-                <h3>{metadata?.title ?? 'Link validated'}</h3>
-                {metadata?.author && <p>{metadata.author}</p>}
+                <h3>Link validated</h3>
                 <p className="video-note">
                   Use the platform’s official controls or an authorized export workflow for content
                   you own or have permission to download.
                 </p>
-                {metadataError && (
-                  <div className="status-panel status-panel-error">
-                    <p role="status">{metadataError}</p>
-                    {parsed.platform === 'youtube' && navigator.onLine && canRetryMetadata && (
-                      <button
-                        className="button button-secondary"
-                        type="button"
-                        disabled={isLoading}
-                        onClick={() => void loadMetadata(parsed)}
-                      >
-                        Retry metadata lookup
-                      </button>
-                    )}
-                  </div>
-                )}
                 <a
                   className="button button-secondary"
                   href={parsed.url}
@@ -176,9 +106,9 @@ export default function VideoDownloaderTool() {
           <div className="video-privacy-note">
             <Link2 size={18} aria-hidden="true" />
             <span>
-              Link format checks run locally. For YouTube, the video URL is sent to YouTube’s oEmbed
-              service for public metadata and its thumbnail may be loaded from YouTube. The link
-              inspector does not download media or upload files.
+              URL checks run locally in your browser. This tool does not contact a reputation
+              service, follow redirects, or scan files; a clean result is not a safety guarantee. No
+              link is sent to YouTube for metadata.
             </span>
           </div>
         </form>

@@ -4,11 +4,25 @@ import type { ToolManifest } from '../types';
 
 export const manifest: ToolManifest = {
   id: 'video-downloader',
-  name: 'Video Link Downloader',
+  name: 'Video and Link Inspector',
   description:
-    'Download direct MP4, WebM, or Ogg file links in the browser, and validate YouTube, TikTok, and Instagram links.',
+    'Check website URLs for local warning signs, validate supported video links, and download authorized media.',
   icon: Video,
   category: 'other',
-  keywords: ['video', 'download', 'mp4', 'webm', 'youtube', 'tiktok', 'instagram', 'metadata', 'link'],
+  keywords: [
+    'video',
+    'download',
+    'mp4',
+    'webm',
+    'youtube',
+    'tiktok',
+    'instagram',
+    'metadata',
+    'link',
+    'url safety',
+    'domain check',
+    'shortened link',
+    'scam warning',
+  ],
   component: lazy(() => import('./VideoDownloaderTool')),
 };
