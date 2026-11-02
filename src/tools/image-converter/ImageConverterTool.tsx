@@ -18,6 +18,8 @@ import {
   imageOptimizationPresets,
   imageOutputMimeTypes,
   imageOutputSignature,
+  removeBackgroundColor,
+  traceImageToSvg,
   type ImageOptimizationPreset,
   type ImageOutputFormat,
 } from '../../utils/imageConversion';
@@ -48,6 +50,12 @@ interface ConversionSettings {
   keepAspectRatio: boolean;
   preset: ImageOptimizationPreset | 'custom';
   jpegBackground: string;
+  removeBackground: boolean;
+  backgroundColor: string;
+  backgroundTolerance: number;
+  backgroundSoftness: number;
+  vectorMaxSide: number;
+  vectorColors: number;
 }
 
 async function canvasToBlob(
@@ -79,6 +87,41 @@ async function convertImage(
   let canvas: HTMLCanvasElement | null = null;
 
   try {
+    if (settings.format === 'svg') {
+      const dimensions = fitImageWithinBounds(
+        source.width,
+        source.height,
+        settings.vectorMaxSide,
+        settings.vectorMaxSide,
+      );
+      canvas = document.createElement('canvas');
+      canvas.width = dimensions.width;
+      canvas.height = dimensions.height;
+      const context = canvas.getContext('2d', { willReadFrequently: true });
+      if (!context) throw new Error('Canvas rendering is unavailable in this browser.');
+      context.drawImage(source, 0, 0, dimensions.width, dimensions.height);
+      const raster = context.getImageData(0, 0, dimensions.width, dimensions.height);
+      if (settings.removeBackground) {
+        removeBackgroundColor(
+          raster.data,
+          settings.backgroundColor,
+          settings.backgroundTolerance,
+          settings.backgroundSoftness,
+        );
+      }
+      const svg = traceImageToSvg(
+        { width: dimensions.width, height: dimensions.height, data: raster.data },
+        settings.vectorColors,
+      );
+      const blob = new Blob([svg], { type: imageOutputMimeTypes.svg });
+      const integrity = await validateOutputBlob(blob, {
+        expectedMimeType: imageOutputMimeTypes.svg,
+        signature: (header) => imageOutputSignature('svg', header),
+      });
+      if (!integrity.valid) throw new Error(integrity.message);
+      return { blob, width: dimensions.width, height: dimensions.height };
+    }
+
     const preset = settings.preset === 'custom' ? null : imageOptimizationPresets[settings.preset];
     const dimensions = preset
       ? fitImageWithinBounds(source.width, source.height, preset.width, preset.height)
@@ -100,6 +143,16 @@ async function convertImage(
       context.fillRect(0, 0, dimensions.width, dimensions.height);
     }
     context.drawImage(source, 0, 0, dimensions.width, dimensions.height);
+    if (settings.removeBackground && settings.format !== 'jpeg') {
+      const pixels = context.getImageData(0, 0, dimensions.width, dimensions.height);
+      removeBackgroundColor(
+        pixels.data,
+        settings.backgroundColor,
+        settings.backgroundTolerance,
+        settings.backgroundSoftness,
+      );
+      context.putImageData(pixels, 0, 0);
+    }
 
     const blob = await canvasToBlob(
       canvas,
@@ -148,6 +201,12 @@ export default function ImageConverterTool() {
   const [keepAspectRatio, setKeepAspectRatio] = useState(true);
   const [preset, setPreset] = useState<ImageOptimizationPreset | 'custom'>('custom');
   const [jpegBackground, setJpegBackground] = useState('#ffffff');
+  const [removeBackground, setRemoveBackground] = useState(false);
+  const [backgroundColor, setBackgroundColor] = useState('#ffffff');
+  const [backgroundTolerance, setBackgroundTolerance] = useState(38);
+  const [backgroundSoftness, setBackgroundSoftness] = useState(22);
+  const [vectorMaxSide, setVectorMaxSide] = useState(256);
+  const [vectorColors, setVectorColors] = useState(12);
   const [outputName, setOutputName] = useState('');
   const [isProcessing, setIsProcessing] = useState(false);
   const [isZipping, setIsZipping] = useState(false);
@@ -225,6 +284,12 @@ export default function ImageConverterTool() {
       keepAspectRatio,
       preset,
       jpegBackground,
+      removeBackground,
+      backgroundColor,
+      backgroundTolerance,
+      backgroundSoftness,
+      vectorMaxSide,
+      vectorColors,
     };
 
     try {
@@ -235,7 +300,9 @@ export default function ImageConverterTool() {
             entry.id === input.id ? { ...entry, status: 'processing', error: undefined } : entry,
           ),
         );
-        setMessage(`Converting ${index + 1} of ${validInputs.length}: ${input.file.name}`);
+        setMessage(
+          `${settings.format === 'svg' ? 'Tracing' : 'Converting'} ${index + 1} of ${validInputs.length}: ${input.file.name}`,
+        );
         try {
           const converted = await convertImage(input.file, settings);
           const defaultName = getImageOutputFileName(input.file.name, format);
@@ -342,12 +409,12 @@ export default function ImageConverterTool() {
     <section className="image-converter tool-template" aria-labelledby="image-converter-heading">
       <h2 id="image-converter-heading">Convert and compress images</h2>
       <p className="lede">
-        Convert PNG, JPEG, and WebP files in your browser. Actual dimensions and file sizes are
-        checked before download; conversion may increase file size.
+        Convert PNG, JPEG, WebP, or GIF images to raster formats or trace them into SVG. Actual
+        dimensions and file sizes are checked before download; conversion may increase file size.
       </p>
       <p className="field-note">
-        Animated frames are not preserved. JPEG does not support transparency; transparent areas use
-        the selected background color.
+        GIF input converts its first frame only. JPEG does not support transparency; transparent
+        areas use the selected background color.
       </p>
 
       <ErrorBoundary
@@ -359,8 +426,8 @@ export default function ImageConverterTool() {
         }
       >
         <FileDropzone
-          accept=".png,.jpg,.jpeg,.webp,image/png,image/jpeg,image/webp"
-          description="PNG, JPEG, and WebP are accepted. Files remain on this device."
+          accept=".png,.jpg,.jpeg,.webp,.gif,image/png,image/jpeg,image/webp,image/gif"
+          description="PNG, JPEG, WebP, and the first frame of GIF files are processed on this device."
           disabled={isProcessing}
           onFiles={(files) => void addFiles(files)}
           title="Drop images to convert"
@@ -383,9 +450,10 @@ export default function ImageConverterTool() {
                     <option value="png">PNG — lossless, transparency supported</option>
                     <option value="jpeg">JPEG — lossy, no transparency</option>
                     <option value="webp">WebP — lossy compression</option>
+                    <option value="svg">SVG — pixel-traced vector shapes</option>
                   </select>
                 </label>
-                {format !== 'png' && (
+                {(format === 'jpeg' || format === 'webp') && (
                   <label>
                     Quality: {quality}%
                     <input
@@ -410,62 +478,159 @@ export default function ImageConverterTool() {
                     />
                   </label>
                 )}
-                <label>
-                  Optimization preset
-                  <select
-                    value={preset}
-                    onChange={(event) => applyPreset(event.target.value)}
-                    disabled={isProcessing}
-                  >
-                    <option value="custom">Custom dimensions</option>
-                    {Object.entries(imageOptimizationPresets).map(([key, option]) => (
-                      <option key={key} value={key}>
-                        {option.label}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                {preset === 'custom' && (
+                {format === 'svg' ? (
                   <>
-                    <div className="image-converter-dimensions">
-                      <label>
-                        Width (px)
-                        <input
-                          type="number"
-                          min="1"
-                          step="1"
-                          inputMode="numeric"
-                          value={width}
-                          onChange={(event) => setWidth(event.target.value)}
-                          placeholder="Original"
-                          disabled={isProcessing}
-                        />
-                      </label>
-                      <label>
-                        Height (px)
-                        <input
-                          type="number"
-                          min="1"
-                          step="1"
-                          inputMode="numeric"
-                          value={height}
-                          onChange={(event) => setHeight(event.target.value)}
-                          placeholder="Original"
-                          disabled={isProcessing}
-                        />
-                      </label>
-                    </div>
-                    <label className="image-converter-aspect">
+                    <label className="range-label">
+                      Maximum trace size <output>{vectorMaxSide} px</output>
                       <input
-                        type="checkbox"
-                        checked={keepAspectRatio}
-                        onChange={(event) => setKeepAspectRatio(event.target.checked)}
+                        type="range"
+                        min="64"
+                        max="512"
+                        step="64"
+                        value={vectorMaxSide}
+                        onChange={(event) => setVectorMaxSide(Number(event.target.value))}
                         disabled={isProcessing}
                       />
-                      Keep aspect ratio
                     </label>
+                    <label className="range-label">
+                      Vector color count <output>{vectorColors}</output>
+                      <input
+                        type="range"
+                        min="2"
+                        max="32"
+                        step="1"
+                        value={vectorColors}
+                        onChange={(event) => setVectorColors(Number(event.target.value))}
+                        disabled={isProcessing}
+                      />
+                    </label>
+                    <p className="field-note">
+                      Creates editable pixel-traced SVG shapes. Best for logos and flat artwork;
+                      photos are simplified to the selected colors and trace size.
+                    </p>
+                  </>
+                ) : (
+                  <>
+                    <label>
+                      Optimization preset
+                      <select
+                        value={preset}
+                        onChange={(event) => applyPreset(event.target.value)}
+                        disabled={isProcessing}
+                      >
+                        <option value="custom">Custom dimensions</option>
+                        {Object.entries(imageOptimizationPresets).map(([key, option]) => (
+                          <option key={key} value={key}>
+                            {option.label}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                    {preset === 'custom' && (
+                      <>
+                        <div className="image-converter-dimensions">
+                          <label>
+                            Width (px)
+                            <input
+                              type="number"
+                              min="1"
+                              step="1"
+                              inputMode="numeric"
+                              value={width}
+                              onChange={(event) => setWidth(event.target.value)}
+                              placeholder="Original"
+                              disabled={isProcessing}
+                            />
+                          </label>
+                          <label>
+                            Height (px)
+                            <input
+                              type="number"
+                              min="1"
+                              step="1"
+                              inputMode="numeric"
+                              value={height}
+                              onChange={(event) => setHeight(event.target.value)}
+                              placeholder="Original"
+                              disabled={isProcessing}
+                            />
+                          </label>
+                        </div>
+                        <label className="image-converter-aspect">
+                          <input
+                            type="checkbox"
+                            checked={keepAspectRatio}
+                            onChange={(event) => setKeepAspectRatio(event.target.checked)}
+                            disabled={isProcessing}
+                          />
+                          Keep aspect ratio
+                        </label>
+                      </>
+                    )}
+                    <p className="field-note">
+                      Presets fit images within their stated bounds without cropping or enlarging.
+                      For custom dimensions, leave both fields blank to keep each original size.
+                      When the aspect ratio is locked, width determines height if both values are
+                      entered.
+                    </p>
                   </>
                 )}
+                <div className="image-converter-transparency">
+                  <label className="image-converter-aspect">
+                    <input
+                      type="checkbox"
+                      checked={removeBackground}
+                      onChange={(event) => setRemoveBackground(event.target.checked)}
+                      disabled={isProcessing || format === 'jpeg'}
+                    />
+                    Make a solid-color background transparent
+                  </label>
+                  {removeBackground && (
+                    <>
+                      <label>
+                        Background color to remove
+                        <input
+                          type="color"
+                          value={backgroundColor}
+                          onChange={(event) => setBackgroundColor(event.target.value)}
+                          disabled={isProcessing}
+                        />
+                      </label>
+                      <label className="range-label">
+                        Color tolerance <output>{backgroundTolerance}</output>
+                        <input
+                          type="range"
+                          min="0"
+                          max="160"
+                          value={backgroundTolerance}
+                          onChange={(event) => setBackgroundTolerance(Number(event.target.value))}
+                          disabled={isProcessing}
+                        />
+                      </label>
+                      <label className="range-label">
+                        Edge softness <output>{backgroundSoftness}</output>
+                        <input
+                          type="range"
+                          min="0"
+                          max="80"
+                          value={backgroundSoftness}
+                          onChange={(event) => setBackgroundSoftness(Number(event.target.value))}
+                          disabled={isProcessing}
+                        />
+                      </label>
+                      <p className="field-note">
+                        This removes pixels matching the chosen color across the whole image. Choose
+                        PNG, WebP, or SVG to keep the resulting transparency.
+                      </p>
+                    </>
+                  )}
+                  {format === 'jpeg' && (
+                    <p className="field-note">
+                      JPEG cannot store transparency. Choose PNG, WebP, or SVG to remove a
+                      background.
+                    </p>
+                  )}
+                </div>
                 <label>
                   Output filename (optional)
                   <input
@@ -477,11 +642,6 @@ export default function ImageConverterTool() {
                     disabled={isProcessing}
                   />
                 </label>
-                <p className="field-note">
-                  Presets fit images within their stated bounds without cropping or enlarging. For
-                  custom dimensions, leave both fields blank to keep each original size. When the
-                  aspect ratio is locked, width determines height if both values are entered.
-                </p>
                 <div className="button-row">
                   <button
                     type="button"
@@ -489,7 +649,13 @@ export default function ImageConverterTool() {
                     onClick={() => void processFiles()}
                     disabled={!canProcess}
                   >
-                    {isProcessing ? 'Converting…' : `Convert ${validInputs.length} image${validInputs.length === 1 ? '' : 's'}`}
+                    {isProcessing
+                      ? format === 'svg'
+                        ? 'Tracing…'
+                        : 'Converting…'
+                      : format === 'svg'
+                        ? `Trace ${validInputs.length} image${validInputs.length === 1 ? '' : 's'} to SVG`
+                        : `Convert ${validInputs.length} image${validInputs.length === 1 ? '' : 's'}`}
                   </button>
                   <button
                     type="button"
