@@ -1,12 +1,14 @@
 import { Link } from 'react-router-dom';
 import { useEffect, useMemo, useState } from 'react';
-import { ArrowUpRight, Search, ShieldCheck, Star } from 'lucide-react';
+import { ArrowUpRight, ChevronLeft, ChevronRight, Search, ShieldCheck, Star } from 'lucide-react';
 import ConfirmDialog from '../core/components/ConfirmDialog';
 import { getToolRoute, registryErrors, tools } from '../tools/registry';
 import type { ToolCategory } from '../tools/types';
 import { clearHistory, readHistoryState, type HistoryEntry } from '../utils/history';
 import { filterTools, getRecentTools } from '../utils/toolDiscovery';
 import { readFavoriteIds, writeFavoriteIds } from '../utils/favorites';
+
+const HISTORY_PAGE_SIZE = 5;
 
 export default function Home() {
   const availableTools = useMemo(() => tools.filter((tool) => tool.id !== 'template'), []);
@@ -26,7 +28,7 @@ export default function Home() {
   });
   const [storageMessage, setStorageMessage] = useState(favoriteIds.error);
   const [historyState, setHistoryState] = useState(() => readHistoryState());
-  const [showAllHistory, setShowAllHistory] = useState(false);
+  const [historyPage, setHistoryPage] = useState(1);
   const [favoriteNotice, setFavoriteNotice] = useState('');
   const [favoriteUndoIds, setFavoriteUndoIds] = useState<string[] | null>(null);
   const [confirmClearHistory, setConfirmClearHistory] = useState(false);
@@ -34,6 +36,7 @@ export default function Home() {
     const handleStorage = (event: StorageEvent) => {
       if (event.key === null || event.key === 'ultimate-web-tools:history') {
         setHistoryState(readHistoryState());
+        setHistoryPage(1);
       }
       if (event.key === null || event.key === 'ultimate-web-tools:favorites') {
         setFavoriteIds(readFavoriteIds());
@@ -43,6 +46,17 @@ export default function Home() {
     window.addEventListener('storage', handleStorage);
     return () => window.removeEventListener('storage', handleStorage);
   }, []);
+  const historyPageCount = Math.max(
+    1,
+    Math.ceil(historyState.entries.length / HISTORY_PAGE_SIZE),
+  );
+  const visibleHistoryEntries = historyState.entries.slice(
+    (historyPage - 1) * HISTORY_PAGE_SIZE,
+    historyPage * HISTORY_PAGE_SIZE,
+  );
+  useEffect(() => {
+    setHistoryPage((current) => Math.min(current, historyPageCount));
+  }, [historyPageCount]);
   const recentTools = useMemo(
     () => getRecentTools(availableTools, historyState.entries),
     [availableTools, historyState.entries],
@@ -111,6 +125,7 @@ export default function Home() {
     }
     setFavoriteUndoIds(null);
     setHistoryState({ entries: [], error: null });
+    setHistoryPage(1);
     setFavoriteNotice('Local activity history cleared.');
   }
 
@@ -393,44 +408,64 @@ export default function Home() {
           ) : historyState.entries.length > 0 ? (
             <>
               <ul className="history-list">
-                {(showAllHistory ? historyState.entries : historyState.entries.slice(0, 5)).map(
-                  (entry) => {
-                    const tool = availableTools.find((candidate) => candidate.id === entry.toolId);
-                    return (
-                      <li className="history-entry" key={entry.id}>
-                        <span className="history-entry-description">
-                          <span className="history-entry-title">
-                            {tool ? (
-                              <Link to={getToolRoute(tool.id)}>{tool.name}</Link>
-                            ) : (
-                              entry.toolId
-                            )}
-                          </span>
-                          <span className="history-entry-label">{getHistorySummary(entry)}</span>
+                {visibleHistoryEntries.map((entry) => {
+                  const tool = availableTools.find((candidate) => candidate.id === entry.toolId);
+                  return (
+                    <li className="history-entry" key={entry.id}>
+                      <span className="history-entry-description">
+                        <span className="history-entry-title">
+                          {tool ? (
+                            <Link to={getToolRoute(tool.id)}>{tool.name}</Link>
+                          ) : (
+                            entry.toolId
+                          )}
                         </span>
-                        <span className="history-entry-meta">
-                          <span className={`history-status history-status-${entry.status}`}>
-                            {entry.status === 'partial'
-                              ? 'Partially completed'
-                              : entry.status === 'failed'
-                                ? 'Failed'
-                                : 'Completed'}
-                          </span>
-                          <time dateTime={entry.createdAt}>{formatHistoryDate(entry)}</time>
+                        <span className="history-entry-label">{getHistorySummary(entry)}</span>
+                      </span>
+                      <span className="history-entry-meta">
+                        <span className={`history-status history-status-${entry.status}`}>
+                          {entry.status === 'partial'
+                            ? 'Partially completed'
+                            : entry.status === 'failed'
+                              ? 'Failed'
+                              : 'Completed'}
                         </span>
-                      </li>
-                    );
-                  },
-                )}
+                        <time dateTime={entry.createdAt}>{formatHistoryDate(entry)}</time>
+                      </span>
+                    </li>
+                  );
+                })}
               </ul>
-              {historyState.entries.length > 5 && (
-                <button
-                  className="text-link"
-                  type="button"
-                  onClick={() => setShowAllHistory((current) => !current)}
-                >
-                  {showAllHistory ? 'Show latest activity' : 'Show all activity'}
-                </button>
+              {historyPageCount > 1 && (
+                <nav className="history-pagination" aria-label="Local activity pagination">
+                  <button
+                    className="history-page-button"
+                    type="button"
+                    onClick={() => setHistoryPage((current) => Math.max(1, current - 1))}
+                    disabled={historyPage === 1}
+                    aria-label="Previous activity page"
+                  >
+                    <ChevronLeft aria-hidden="true" size={16} />
+                    Previous
+                  </button>
+                  <span className="history-page-status" aria-live="polite">
+                    Showing {(historyPage - 1) * HISTORY_PAGE_SIZE + 1}–
+                    {Math.min(historyPage * HISTORY_PAGE_SIZE, historyState.entries.length)} of{' '}
+                    {historyState.entries.length} activities
+                  </span>
+                  <button
+                    className="history-page-button"
+                    type="button"
+                    onClick={() =>
+                      setHistoryPage((current) => Math.min(historyPageCount, current + 1))
+                    }
+                    disabled={historyPage === historyPageCount}
+                    aria-label="Next activity page"
+                  >
+                    Next
+                    <ChevronRight aria-hidden="true" size={16} />
+                  </button>
+                </nav>
               )}
             </>
           ) : (

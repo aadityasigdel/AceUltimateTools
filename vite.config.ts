@@ -37,4 +37,29 @@ function offlineShellPlugin() {
 
 export default defineConfig({
   plugins: [react(), offlineShellPlugin()],
+  resolve: {
+    alias: [
+      {
+        find: 'html2pdf.js',
+        replacement: resolve(process.cwd(), 'node_modules', 'html2pdf.js', 'src', 'index.js'),
+      },
+    ],
+  },
+  build: {
+    rollupOptions: {
+      output: {
+        manualChunks(id) {
+          const normalizedId = id.replace(/\\/g, '/');
+          if (normalizedId.includes('/node_modules/mammoth/')) return 'mammoth';
+          if (normalizedId.includes('/node_modules/html2canvas/')) return 'html2canvas';
+          if (normalizedId.includes('/node_modules/jspdf/')) return 'jspdf';
+          if (normalizedId.includes('/node_modules/html2pdf.js/')) return 'html2pdf';
+          if (normalizedId.includes('/node_modules/pdf-lib/es/api/')) return 'pdf-lib-api';
+          if (normalizedId.includes('/node_modules/pdf-lib/es/core/')) return 'pdf-lib-core';
+          if (normalizedId.includes('/node_modules/pdf-lib/es/utils/')) return 'pdf-lib-utils';
+          return undefined;
+        },
+      },
+    },
+  },
 });

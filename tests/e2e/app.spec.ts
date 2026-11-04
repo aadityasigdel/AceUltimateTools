@@ -33,6 +33,34 @@ test('home bento layout adapts without horizontal overflow', async ({ page }) =>
   ).toBeVisible();
 });
 
+test('home and tool pages use wide desktop viewports', async ({ page }) => {
+  await page.setViewportSize({ width: 1920, height: 1080 });
+  await page.goto('/');
+
+  const shellWidth = await page.locator('.app-shell').evaluate((element) => {
+    return element.getBoundingClientRect().width;
+  });
+  const homeContentWidth = await page.locator('.home-page').evaluate((element) => {
+    return element.getBoundingClientRect().width;
+  });
+  const documentWidth = await page.evaluate(() => document.documentElement.scrollWidth);
+  expect(shellWidth).toBe(1920);
+  expect(homeContentWidth).toBeGreaterThan(1800);
+  expect(documentWidth).toBeLessThanOrEqual(1920);
+
+  await page.goto('/tools/image-editor');
+  const toolPageWidth = await page.locator('.tool-page').evaluate((element) => {
+    return element.getBoundingClientRect().width;
+  });
+  expect(toolPageWidth).toBeGreaterThan(1500);
+
+  await page.goto('/tools/image-converter');
+  const wideToolPageWidth = await page.locator('.tool-page').evaluate((element) => {
+    return element.getBoundingClientRect().width;
+  });
+  expect(wideToolPageWidth).toBeGreaterThan(1750);
+});
+
 test('offers named theme presets and a styled return-to-catalog link', async ({ page }) => {
   await page.goto('/tools/image-editor');
   const theme = page.getByRole('combobox', { name: 'Color theme' });
@@ -239,7 +267,7 @@ test('persists theme preference and clears local activity', async ({ page }) => 
   await expect(page.getByRole('button', { name: 'Clear history' })).toBeDisabled();
 });
 
-test('shows operation details and expands the full local activity history', async ({ page }) => {
+test('paginates local activity history', async ({ page }) => {
   await page.goto('/');
   const entries = Array.from({ length: 7 }, (_, index) => ({
     id: `entry-${index}`,
@@ -259,11 +287,16 @@ test('shows operation details and expands the full local activity history', asyn
   await expect(activity.getByRole('listitem')).toHaveCount(5);
   await expect(activity).toContainText('WEBP conversion');
   await expect(activity).toContainText('2 inputs · 1 output');
-  await activity.getByRole('button', { name: 'Show all activity' }).click();
-  await expect(activity.getByRole('listitem')).toHaveCount(7);
+  await expect(activity).toContainText('Showing 1–5 of 7 activities');
+  await expect(activity.getByRole('button', { name: 'Previous activity page' })).toBeDisabled();
+  await activity.getByRole('button', { name: 'Next activity page' }).click();
+  await expect(activity.getByRole('listitem')).toHaveCount(2);
   await expect(activity.getByText('Failed')).toBeVisible();
-  await activity.getByRole('button', { name: 'Show latest activity' }).click();
+  await expect(activity).toContainText('Showing 6–7 of 7 activities');
+  await expect(activity.getByRole('button', { name: 'Next activity page' })).toBeDisabled();
+  await activity.getByRole('button', { name: 'Previous activity page' }).click();
   await expect(activity.getByRole('listitem')).toHaveCount(5);
+  await expect(activity).toContainText('Showing 1–5 of 7 activities');
 });
 
 test('shows offline and restored connectivity status', async ({ browser }) => {
@@ -442,7 +475,7 @@ test('keeps discovery and tool controls usable on a narrow reduced-motion viewpo
   ).toBe(true);
 
   await page.goto('/tools/video-downloader');
-  await expect(page.getByLabel('Video URL', { exact: true })).toBeVisible();
+  await expect(page.getByLabel('Website or video URL', { exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Inspect link' })).toBeVisible();
   await expect
     .poll(() =>
@@ -453,54 +486,70 @@ test('keeps discovery and tool controls usable on a narrow reduced-motion viewpo
     .toBe(true);
 });
 
-test('discloses YouTube metadata requests and supports retry', async ({ page }) => {
-  await page.addInitScript(() => {
-    const fetchImpl = window.fetch.bind(window);
-    let metadataRequests = 0;
-    window.fetch = async (input, init) => {
-      const url =
-        typeof input === 'string' ? input : input instanceof Request ? input.url : input.url;
-      if (!url.includes('youtube.com/oembed')) return fetchImpl(input, init);
-      metadataRequests += 1;
-      if (metadataRequests === 1) {
-        return new Response(JSON.stringify({ error: 'temporarily unavailable' }), {
-          status: 503,
-          headers: { 'Content-Type': 'application/json' },
-        });
-      }
-      return new Response(
-        JSON.stringify({
-          title: 'Example video',
-          author_name: 'Example author',
-          thumbnail_url: 'https://i.ytimg.com/vi/example/hqdefault.jpg',
-        }),
-        { status: 200, headers: { 'Content-Type': 'application/json' } },
-      );
-    };
+test('validates YouTube URLs locally without requesting remote metadata', async ({ page }) => {
+  const metadataRequests: string[] = [];
+  page.on('request', (request) => {
+    if (/youtube\.com\/oembed|i\.ytimg\.com/.test(request.url())) {
+      metadataRequests.push(request.url());
+    }
   });
   await page.goto('/tools/video-downloader');
-  await expect(page.getByText(/video URL is sent to YouTube’s oEmbed service/i)).toBeVisible();
+  await expect(page.locator('.video-privacy-note')).toContainText(
+    'No link is sent to YouTube for metadata.',
+  );
   await page
-    .getByLabel('Video URL', { exact: true })
+    .getByLabel('Website or video URL', { exact: true })
     .fill('https://www.youtube.com/watch?v=example');
   await page.getByRole('button', { name: 'Inspect link' }).click();
-  await expect(page.getByText(/YouTube metadata could not be loaded/)).toBeVisible();
-  await page.getByRole('button', { name: 'Retry metadata lookup' }).click();
-  await expect(page.getByRole('heading', { name: 'Example video' })).toBeVisible();
-  await expect(page.locator('.video-thumbnail')).toHaveAttribute(
-    'src',
-    'https://i.ytimg.com/vi/example/hqdefault.jpg',
-  );
+  await expect(page.getByRole('heading', { name: 'Link validated' })).toBeVisible();
+  expect(metadataRequests).toEqual([]);
 });
 
 test('non-YouTube link validation does not remain in a loading state', async ({ page }) => {
   await page.goto('/tools/video-downloader');
   await page
-    .getByLabel('Video URL', { exact: true })
+    .getByLabel('Website or video URL', { exact: true })
     .fill('https://www.tiktok.com/@creator/video/12345');
   await page.getByRole('button', { name: 'Inspect link' }).click();
   await expect(page.getByRole('heading', { name: 'Link validated' })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Inspect link' })).toBeEnabled();
+});
+
+test('checks official-domain matches and warns about lookalikes and unresolved short links', async ({
+  page,
+}) => {
+  const destinationRequests: string[] = [];
+  page.on('request', (request) => {
+    if (new URL(request.url()).hostname === 'www.roblox.com') {
+      destinationRequests.push(request.url());
+    }
+  });
+
+  await page.goto('/tools/video-downloader');
+  const input = page.getByLabel('Website or video URL', { exact: true });
+  await input.fill('https://www.roblox.com/login');
+  await page.getByRole('button', { name: 'Inspect link' }).click();
+  await expect(page.getByText('Known official domain match: Roblox')).toBeVisible();
+  await expect(page.getByText(/does not verify the page, account, or content/i)).toBeVisible();
+  expect(destinationRequests).toEqual([]);
+
+  await input.fill('https://roblox-login.example/sign-in');
+  await page.getByRole('button', { name: 'Inspect link' }).click();
+  await expect(page.getByText('Caution: URL warning indicators found')).toBeVisible();
+  await expect(page.getByText(/does not match its listed official domain/i)).toBeVisible();
+
+  await input.fill('https://bit.ly/example');
+  await page.getByRole('button', { name: 'Inspect link' }).click();
+  await expect(
+    page.getByText(/Shortened link: its destination has not been resolved/i),
+  ).toBeVisible();
+  await expect(page.getByText(/no antivirus scan, live reputation lookup/i)).toBeVisible();
+
+  const downloader = page.getByRole('region', { name: 'Download a video' });
+  await downloader.getByLabel('Direct video URL').fill('https://bit.ly/hidden.mp4');
+  await expect(
+    downloader.getByText(/Shortened link: its destination has not been resolved/i),
+  ).toBeVisible();
 });
 
 test('loads the app shell and tool route offline after the first visit', async ({ browser }) => {

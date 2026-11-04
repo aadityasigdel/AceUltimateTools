@@ -10,9 +10,12 @@ describe('tool registry', () => {
 
   it('looks tools up by identifier and derives their routes consistently', () => {
     const tool = getToolById('image-editor');
+    const collageTool = getToolById('image-collage');
 
     expect(tool?.name).toBe('Image Editor');
     expect(tool && getToolRoute(tool.id)).toBe('/tools/image-editor');
+    expect(collageTool?.name).toBe('Image Collage Maker');
+    expect(collageTool && getToolRoute(collageTool.id)).toBe('/tools/image-collage');
     expect(getToolById('not-registered')).toBeUndefined();
   });
 });

@@ -24,7 +24,11 @@ export default function ToolPage() {
   const Component = tool.component;
   return (
     <main
-      className={tool.id === 'image-converter' ? 'tool-page tool-page-wide' : 'tool-page'}
+      className={
+        tool.id === 'image-converter' || tool.id === 'image-collage'
+          ? 'tool-page tool-page-wide'
+          : 'tool-page'
+      }
       id="main-content"
     >
       <Link className="back-link" to="/">
