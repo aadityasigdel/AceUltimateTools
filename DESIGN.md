@@ -13,9 +13,9 @@ The app uses an Operate-first, code-led night-sky atlas direction: a near-black 
 
 ## Layout
 
-- **Home:** A search-led, two-column bento workspace pairs the task introduction with privacy and recent-tool context, then the tool catalog with local activity. Catalog cards remain scannable and category filters stay adjacent to discovery.
+- **Home:** A search-led, two-column bento workspace pairs the task introduction with privacy and recent-tool context, then the tool catalog with local activity. The shared shell expands to 1920px on large screens with fluid side gutters; catalog cards remain scannable and category filters stay adjacent to discovery.
 - **Responsive:** Collapse the bento columns into a single reading-order stack on narrow viewports. Keep search and primary actions easy to reach, and prevent horizontal overflow.
-- **Tool pages:** Keep a clear back link, one prominent tool heading, and a focused work area. Processing controls and results belong to the relevant tool, not the global shell.
+- **Tool pages:** Keep a clear back link, one prominent tool heading, and a focused work area. Standard tool content can grow to 1600px and the image converter to 1800px. Processing controls and results belong to the relevant tool, not the global shell.
 - **App shell:** Keep brand navigation on the left and theme/shortcut controls on the right, with compact controls on mobile.
 
 ## Themes
