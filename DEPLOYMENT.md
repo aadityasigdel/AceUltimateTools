@@ -31,13 +31,20 @@ Open `http://localhost:8080`. The health endpoint is `http://localhost:8080/heal
 
 The image uses a Node 20 Alpine build stage and an unprivileged Nginx Alpine runtime. Nginx serves the SPA fallback, immutable hashed assets, security headers, gzip compression, and the health endpoint.
 
-## Vercel or Netlify
+## Netlify
 
-Use the following settings:
+`netlify.toml` holds the full configuration; no dashboard settings are required beyond linking the repository.
+
+- Build command `npm run build`, publish directory `dist`, Node 22.
+- SPA fallback to `index.html`; missing files under `/assets/` return 404 instead of HTML.
+- Hashed `/assets/*` are cached for one year as immutable; `index.html`, `sw.js`, and the manifest are revalidated on every load so new deploys and service-worker updates are picked up.
+- Security headers match the Nginx image, with a CSP that additionally allows `https:` connections (direct video downloads of user-supplied links), the YouTube oEmbed endpoint, and `i.ytimg.com` thumbnails.
+
+## Vercel
 
 - Build command: `npm run build`
 - Output directory: `dist`
-- Node version: 20
+- Node version: 20 or later
 
 Configure SPA fallback rewrites if the provider does not automatically serve `index.html` for client routes.
 

@@ -186,6 +186,7 @@ The request transmits a user-provided URL to a third party, while the UI implies
 - Do not claim that URL inspection is entirely local while the request remains enabled.
 - Do not alter network behavior or deployment security policy without an explicit decision.
 - Resolve whether external metadata retrieval is in scope before further work on the inspector.
+- The Netlify deployment CSP (`netlify.toml`, approved 2026-11-05) allows the YouTube oEmbed request and `i.ytimg.com` thumbnails; the Nginx CSP still blocks them. The product/privacy decision above remains open.
 
 ## D6 — Initial Tool File-Size Limits
 
