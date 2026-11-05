@@ -69,3 +69,6 @@ agent.md
 # Docker and deployment runtime state
 .docker/
 docker-compose.override.yml
+
+# Local Netlify folder
+.netlify
