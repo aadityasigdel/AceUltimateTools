@@ -46,6 +46,10 @@ This is the documented product and architecture constraint in [`REQUIREMENTS.md`
 
 [`REQUIREMENTS.md`](REQUIREMENTS.md) identifies the image rendering strategy as unresolved. The current implementation in `src/tools/image-editor/ImageEditorTool.tsx` uses the native Canvas API for preview and export rendering.
 
+The current feature expansion adds structured overlay-layer data and annotation tools to that
+implementation. This is an incremental implementation on the existing renderer, not a comparative
+evaluation or approval of the long-term rendering strategy.
+
 ### Options considered
 
 - Fabric.js.
@@ -161,11 +165,13 @@ The product requirements and architecture call for reusable infrastructure witho
 
 ## D5 — Third-Party Video Metadata Requests
 
-**Status:** PROPOSED
+**Status:** APPROVED
 
 ### Context
 
-The current video-link inspector calls YouTube's oEmbed endpoint with the submitted URL (`src/utils/videoParser.ts`) and may display a remote thumbnail. The interface says URLs are inspected locally. The deployment Content Security Policy in `docker/nginx.conf` permits same-origin connections and images, so those external requests are blocked in that deployment.
+The video-link inspector previously sent supported YouTube URLs to YouTube's oEmbed endpoint and
+loaded remote thumbnails. This disclosed metadata request was inconsistent with a fully local URL
+inspection workflow.
 
 ### Options considered
 
@@ -175,17 +181,19 @@ The current video-link inspector calls YouTube's oEmbed endpoint with the submit
 
 ### Decision
 
-No product or privacy decision has been approved. The current external metadata request, local-inspection copy, and deployment policy are inconsistent and require product review.
+Remove third-party metadata and thumbnail requests. URL inspection must not send submitted URLs to
+metadata services. The tool shows a generic validated-link result and opens the destination only
+after a separate user action.
 
 ### Rationale
 
-The request transmits a user-provided URL to a third party, while the UI implies local inspection. Resolving this changes observable privacy behavior and must not be inferred from the implementation.
+Keeping inspection local avoids sending user-provided URLs to a third party, preserves offline
+inspection, and removes reliance on deployment CSP exceptions.
 
 ### Consequences
 
-- Do not claim that URL inspection is entirely local while the request remains enabled.
-- Do not alter network behavior or deployment security policy without an explicit decision.
-- Resolve whether external metadata retrieval is in scope before further work on the inspector.
+- YouTube title, author, and thumbnail metadata are no longer shown.
+- Do not add external metadata lookup or thumbnail requests without a new explicit privacy decision.
 
 ## D6 — Initial Tool File-Size Limits
 
@@ -245,7 +253,7 @@ Browser heap readings were partial and inconsistent (one 12 MP workflow reported
 - Retain the DOCX 32,767-pixel render-height rejection as a correctness safeguard for the current single-canvas implementation. It is a hard rejection after DOCX parsing, not an input-size setting. A 26,995-pixel render succeeded and a 94,000-pixel-class render failed blank before the guard; the exact boundary was not exhaustively calibrated.
 - The guard runs after DOCX reading and Mammoth parsing; it does not cap memory or latency in those earlier stages.
 - Do not add a hard image size/pixel limit from these runs. The 24 MP Chromium export's roughly 10-second duration and multi-second heartbeat delay, plus the 12 MP Playwright WebKit heartbeat delay observed in this probe, support a future responsiveness/optimization investigation, but not a device-independent rejection threshold.
-- The production build reports a roughly 995 KB minified Word-to-PDF chunk. Heavy dependencies are route-lazy, but reducing that chunk is a separate load-performance follow-up; no bundle restructuring was included here.
+- Word-to-PDF dependencies are split into separately loaded build chunks to keep each generated chunk below the configured size warning threshold.
 - Test lower-memory hardware, representative licensed DOCX/image corpora, mixed-content documents, repeated large-file runs, and near-boundary canvas heights before closing the resource criterion. The full automated E2E suite ran in Chromium, Firefox, and Playwright WebKit; native Safari and representative resource/fidelity behavior remain unverified.
 
 ## D7 — User-Confirmed Service Worker Updates
@@ -270,3 +278,32 @@ control. Initial installation does not show an update prompt.
 - The app must keep a usable current version while an update waits.
 - Applying an update is a reload, not a background state-preserving migration.
 - Browser behavior and update-failure recovery remain subject to browser verification.
+
+## D8 — Local URL Risk Indicators
+
+**Status:** APPROVED
+
+### Context
+
+The video-link tool needs useful scam-awareness signals without sending arbitrary user-provided
+URLs to a third-party scanner or implying antivirus capability.
+
+### Decision
+
+URL inspection uses local structural heuristics and a small bundled official-domain list only.
+Short-link redirects are not followed. The interface must distinguish a known-domain match from
+verification of page content, and must disclose that it does not scan for malware or query live
+reputation data.
+
+### Rationale
+
+This satisfies the requested basic link checks while preserving the product's local-first privacy
+model and avoiding unsupported safety guarantees.
+
+### Consequences
+
+- Arbitrary inspected URLs are not transmitted to external services.
+- URL inspection remains local under D5; adding external reputation or redirect-resolution services
+  requires an explicit privacy and architecture decision.
+- The bundled list is intentionally incomplete and needs maintenance if the product later promises
+  broader official-domain coverage.

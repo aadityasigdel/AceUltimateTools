@@ -507,10 +507,23 @@ Service Worker updates remain in the waiting state until the user confirms an up
 explains that applying an update reloads the app and can discard temporary work; only then does the
 waiting worker activate and reload the page. First installation does not prompt for an update.
 
-Network-dependent tool behavior must identify the external service and information sent. The
-current YouTube link inspector sends only a supported video URL to YouTube's oEmbed service for
-public metadata and may load a thumbnail from `i.ytimg.com`; it never sends selected files or
-retrieves video media. A failed request must not block local URL validation.
+The video/link inspector parses URLs and performs its risk checks locally. It does not retrieve
+remote metadata, thumbnails, or reputation results and does not send inspected URLs to external
+services. Opening a validated link is a separate user action.
+
+The video/link inspector's URL risk indicators are tool-owned local heuristics. They compare URL
+structure with a small bundled official-domain list and do not contact arbitrary destinations,
+expand redirects, or query a reputation service. A domain match is not a content or malware verdict;
+shortened links remain unresolved. Do not remove these warnings or present local heuristics as
+antivirus or live reputation results without an approved scanner integration.
+
+The image collage tool owns its supported raster input signatures, layout geometry, per-image crop
+focus and zoom, canvas preview, and PNG export under `src/tools/image-collage/`. Users can drag in
+the crop canvas and zoom with the wheel; keyboard panning and explicit zoom/reset controls provide
+alternatives. It validates files through shared file validation, draws sources sequentially without
+retaining object URLs or decoded bitmaps, and has no dependency on the image editor or converter.
+Custom canvases are bounded to 5,000 pixels per side and 20 megapixels; the browser preview scales
+those dimensions without changing the requested export size.
 
 ---
 

@@ -46,6 +46,7 @@ temp/
 .cursor/
 .gemini/
 .claude/
+.taste-skill/
 
 # Operating system metadata
 .DS_Store

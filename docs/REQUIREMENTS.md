@@ -121,22 +121,24 @@ Priority definitions:
 - **P1 — Important:** Expected in the planned product, but may follow the initial release.
 - **P2 — Enhancement:** Can be implemented after core functionality is stable.
 
-| ID  | Requirement                      | Priority | Acceptance summary                                                                       |
-| --- | -------------------------------- | -------- | ---------------------------------------------------------------------------------------- |
-| F1  | Bulk Word/DOCX to PDF            | P0       | Multiple DOCX files can be independently validated, converted, and downloaded.           |
-| F2  | Image editor                     | P0       | Users can edit images, reverse supported operations, and export results.                 |
-| F3  | Image conversion and compression | P1       | Users can convert supported formats and configure applicable compression settings.       |
-| F4  | Tool registry                    | P0       | Tools are discoverable through a validated module manifest.                              |
-| F5  | Search and favorites             | P2       | Users can discover tools and manage locally persisted favorites.                         |
-| F6  | Theme support                    | P1       | Light, dark, and system themes work and persist locally.                                 |
-| F7  | Local history                    | P2       | Users can review and clear supported operation history.                                  |
-| F8  | Offline/PWA                      | P2       | The application shell and explicitly supported resources can work offline after caching. |
-| F9  | Shared file infrastructure       | P0       | Tools reuse common file intake, metadata, validation, and export capabilities.           |
-| F10 | Processing lifecycle             | P0       | Jobs expose consistent states and honest progress, cancellation, and failure behavior.   |
-| F11 | Output integrity                 | P0       | Generated files are checked before being reported as successful.                         |
-| F12 | Responsive interface             | P1       | Core workflows remain usable across supported viewport sizes.                            |
-| F13 | Error handling                   | P0       | Failures are understandable, actionable, and isolated where possible.                    |
-| F14 | Resource management              | P0       | Temporary processing and rendering resources are cleaned up correctly.                   |
+| ID  | Requirement                      | Priority | Acceptance summary                                                                         |
+| --- | -------------------------------- | -------- | ------------------------------------------------------------------------------------------ |
+| F1  | Bulk Word/DOCX to PDF            | P0       | Multiple DOCX files can be independently validated, converted, and downloaded.             |
+| F2  | Image editor                     | P0       | Users can edit images, reverse supported operations, and export results.                   |
+| F3  | Image conversion and compression | P1       | Users can convert supported formats and configure applicable compression settings.         |
+| F4  | Tool registry                    | P0       | Tools are discoverable through a validated module manifest.                                |
+| F5  | Search and favorites             | P2       | Users can discover tools and manage locally persisted favorites.                           |
+| F6  | Theme support                    | P1       | Light, dark, and system themes work and persist locally.                                   |
+| F7  | Local history                    | P2       | Users can review paginated and clear supported operation history.                          |
+| F8  | Offline/PWA                      | P2       | The application shell and explicitly supported resources can work offline after caching.   |
+| F9  | Shared file infrastructure       | P0       | Tools reuse common file intake, metadata, validation, and export capabilities.             |
+| F10 | Processing lifecycle             | P0       | Jobs expose consistent states and honest progress, cancellation, and failure behavior.     |
+| F11 | Output integrity                 | P0       | Generated files are checked before being reported as successful.                           |
+| F12 | Responsive interface             | P1       | Core workflows remain usable across supported viewport sizes.                              |
+| F13 | Error handling                   | P0       | Failures are understandable, actionable, and isolated where possible.                      |
+| F14 | Resource management              | P0       | Temporary processing and rendering resources are cleaned up correctly.                     |
+| F15 | Local URL risk indicators        | P1       | URL structure and a small official-domain list provide cautious, clearly limited warnings. |
+| F16 | Image collage maker              | P1       | Multiple local images can be arranged with layout presets and exported as a collage.       |
 
 ---
 
@@ -264,6 +266,31 @@ The editor must support:
 - Vertical flip.
 - Supported filters.
 - Supported image adjustments.
+- Brush annotations, text, and rectangle, ellipse, and line shapes on editable overlay layers.
+- Place text by clicking directly on the image and typing; select and drag placed text to move it,
+  double-click placed text to edit it in place, and resize it with its on-canvas handle or keyboard
+  controls.
+- Select from the editor's available font families and set a text size for new or selected text.
+- Layer visibility, naming, ordering, opacity, and supported blend modes.
+- Duplicate editable overlay layers without changing the original layer.
+- Add multiple additional local images as editable, independently visible/reorderable overlay
+  layers; position and resize an added image with numeric controls.
+- Select overlay objects and delete them; provide an object eraser that removes an overlay object
+  when clicked.
+- Common Canvas blend modes for darkening, lightening, contrast, difference, and color-component
+  workflows, including Multiply, Screen, Color Dodge/Burn, Soft/Hard Light, Difference, Hue,
+  Saturation, Color, and Luminosity.
+- Practical adjustment controls for brightness, contrast, saturation, grayscale, sepia, hue, blur, and invert.
+- Common editing-tool shortcuts and reversible committed annotation operations.
+- Focused inspector panels for transform, view, layers, drawing, adjustments, and export so users can reach a setting without scrolling through unrelated controls.
+
+Overlay edits must remain separate from the uploaded source until export. Complex selections,
+masks, healing/clone tools, and proprietary project-file compatibility are not implied by these
+requirements and must not be advertised unless separately implemented and verified.
+AI-powered generation or selections, Neural Filters, 3D, video editing, and arbitrary script
+execution are not supported by this local browser editor.
+Automatic subject identification/selection is not currently supported; image-layer addition and
+overlay-object selection do not imply subject-aware selection.
 
 Potential adjustments include brightness, contrast, saturation, and other effects only when implemented and tested.
 
@@ -290,6 +317,7 @@ The editor must provide, where technically supported:
 - Transparency visualization.
 - Correct image orientation.
 - Accurate preview of the selected crop and transformations.
+- Responsive, scrollable editor controls that keep panel navigation reachable on short and narrow viewports.
 
 Preview scaling must not unintentionally reduce the resolution of exported images.
 
@@ -319,7 +347,10 @@ This requirement covers image conversion and optimization workflows. It is separ
 
 ### F3.1 Supported formats
 
-Support PNG, JPEG, and WebP output where browser capabilities permit.
+Support PNG, JPEG, and WebP raster output where browser capabilities permit. Accept PNG, JPEG,
+WebP, and GIF input where the browser can decode them; GIF conversion preserves only the decoded
+frame. SVG output is supported as a limited-color, pixel-traced vector conversion, not as a
+resolution-independent reconstruction of photographic detail.
 
 Input format support must be documented separately from output format support.
 
@@ -333,6 +364,9 @@ Users must be able to:
 - Configure quality for lossy formats.
 - Understand when quality controls do not apply.
 - Customize output filenames.
+- Optionally remove a chosen solid background color with adjustable tolerance and edge softness;
+  preserve the resulting transparency only in formats that support it.
+- Trace raster images to SVG with a configurable maximum trace size and color palette.
 
 ### F3.3 Compression behavior
 
@@ -454,6 +488,7 @@ History records should contain only information necessary to provide useful hist
 Requirements:
 
 - Users can view recent operations.
+- Users can navigate longer histories in pages without expanding the full list at once.
 - Users can clear history.
 - Original file contents are not retained by default.
 - Sensitive filenames and document metadata are not stored unnecessarily.
@@ -478,11 +513,9 @@ The application must:
 
 Offline shell availability must not be presented as proof that every processing operation works offline.
 
-The video-link inspection tool validates supported URLs locally. For YouTube links, it may send
-the video URL to YouTube's public oEmbed endpoint for title and author metadata and load a thumbnail
-from `i.ytimg.com`. This external request must be disclosed in the interface; it does not transmit
-selected files or download video media. If metadata lookup fails, retain local URL validation and
-provide an explicit retry when online.
+The video-link inspection tool validates supported URLs locally and must not send inspected URLs
+to third-party metadata services. It does not retrieve remote titles or thumbnails. Opening a
+validated link is a separate, explicit user action.
 
 ---
 
@@ -652,6 +685,42 @@ Resource cleanup must not invalidate outputs that users are still downloading or
 
 ---
 
+## F15 — Local URL Risk Indicators
+
+**Priority:** P1
+
+The video/link inspector must:
+
+- Accept absolute `http://` and `https://` URLs for local inspection.
+- Report matches against a small, bundled list of known company domains without implying the list is exhaustive or proving that a page is legitimate.
+- Flag selected URL signals, including plain HTTP, embedded credentials, IP-address hosts, punycode, possible company-name lookalikes, known short-link hosts, unusual ports, and direct executable/app downloads.
+- Identify shortened links as unresolved; do not follow redirects or claim their destination is safe.
+- Keep these checks local. Do not send arbitrary URLs to a reputation or scanning service.
+- State clearly that the tool does not perform antivirus scanning, live reputation checks, destination-page inspection, or file-content scanning. “No obvious warnings” must not be presented as a safety guarantee.
+- Do not send inspected URLs to external reputation or metadata services. Opening a link is a separate user action.
+
+---
+
+## F16 — Image Collage Maker
+
+**Priority:** P1
+
+The image collage tool must:
+
+- Accept multiple PNG, JPEG, and WebP files; validate file extension, reported MIME type when present, and file signature before use.
+- Keep original files local and leave them unchanged.
+- Provide selectable visual previews for distinct image placement presets: even grid, featured image, masonry columns, filmstrip rows, and Polaroid-style frames.
+- Provide visual frame finishes for no frame, solid border, double line, rounded edge, and soft shadow. Let users customize frame color and thickness, plus corner roundness for rounded edges, with identical appearance in preview and export.
+- Fill each layout tile consistently and disclose that fitting may crop image edges. Let users directly drag each image within its crop frame to reposition it and use the mouse wheel to zoom; provide keyboard panning, zoom controls, and reset. The preview and export must use the same framing.
+- Let users select square, landscape, or portrait canvas proportions, or enter exact custom pixel dimensions; also let them set spacing, canvas background color, and image order.
+- Validate custom dimensions as whole pixels between 100 and 5,000 per side and cap custom output at 20 megapixels, reporting invalid sizes before export.
+- Show an updated preview as images or layout settings change.
+- Export a PNG at a user-selected output size, verify its MIME type and signature, and report encoding or browser resource failures.
+- Decode and draw images sequentially and close each temporary bitmap after use. Do not retain generated preview files or claim that unlimited image counts are safe; browser memory and canvas limits vary by device.
+- Remain usable on narrow screens and support keyboard-accessible ordering controls.
+
+---
+
 # 5. Non-Functional Requirements
 
 ## NFR1 — Privacy
@@ -678,8 +747,7 @@ Perform network inspection during normal processing.
 Verify that:
 
 - Selected files are not transmitted to external services.
-- No unexpected external processing requests occur; explicitly disclosed YouTube oEmbed metadata
-  and thumbnail requests are the only current user-content-related network behavior.
+- No inspected URLs or selected files are sent to external processing services during inspection.
 - Error reporting does not include file contents.
 - Local persistence behaves according to the documented policy.
 
